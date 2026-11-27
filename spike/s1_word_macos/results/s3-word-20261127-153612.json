@@ -1,0 +1,1030 @@
+{
+  "started": "2026-11-27T15:35:39",
+  "word_bundle_version": "16.115.26112215",
+  "info": {
+    "host": "Word",
+    "platform": "Mac",
+    "version": "16.115.1122.2",
+    "apiSets": {
+      "WordApi": [
+        "1.1",
+        "1.2",
+        "1.3",
+        "1.4",
+        "1.5",
+        "1.6",
+        "1.7",
+        "1.8",
+        "1.9"
+      ],
+      "WordApiDesktop": [
+        "1.1",
+        "1.2",
+        "1.3",
+        "1.4",
+        "1.5"
+      ],
+      "WordApiHiddenDocument": [
+        "1.3",
+        "1.4",
+        "1.5"
+      ]
+    },
+    "required": {
+      "name": "WordApi",
+      "version": "1.4"
+    },
+    "requiredSupported": true,
+    "documentUrl": "",
+    "saved": false
+  },
+  "ids_initial": [
+    {
+      "index": 0,
+      "id": "5F8F6DB0-E909-B64C-B52E-5AF929C619E0",
+      "style": "Normal",
+      "text": "S3 spike fixture - do not save.",
+      "hash": "ae541aa0"
+    },
+    {
+      "index": 1,
+      "id": "45E60435-0438-2D41-88F0-53F3510346FB",
+      "style": "Normal",
+      "text": "Alpha paragraph moves around.",
+      "hash": "561eccee"
+    },
+    {
+      "index": 2,
+      "id": "1E287259-1BF0-634C-B709-FB02BCA58A5E",
+      "style": "Normal",
+      "text": "Bravo paragraph with some words for the formatting check.",
+      "hash": "910a62d7"
+    },
+    {
+      "index": 3,
+      "id": "82347825-74FE-634B-9CB0-97A471532BA6",
+      "style": "Normal",
+      "text": "Charlie paragraph gets edited.",
+      "hash": "6d2fb5e5"
+    },
+    {
+      "index": 4,
+      "id": "33CEFAC8-3225-AB4F-BEF6-A21D6349D602",
+      "style": "Normal",
+      "text": "Delta paragraph stays put.",
+      "hash": "e8042a8a"
+    },
+    {
+      "index": 5,
+      "id": "5B965FB5-A5C7-6143-9B75-EB0D92E0DA24",
+      "style": "Normal",
+      "text": "Target paragraph whose ID must survive.",
+      "hash": "dc70a2cc"
+    },
+    {
+      "index": 6,
+      "id": "58D2E3F2-B6CF-7E46-BD88-78F62715F83A",
+      "style": "Normal",
+      "text": "Echo paragraph after the target.",
+      "hash": "d1bae34a"
+    },
+    {
+      "index": 7,
+      "id": "A83A21AD-C223-674E-8FB1-4A9941C1F51D",
+      "style": "Normal",
+      "text": "Comments are a conversation channel between the user and the agent.",
+      "hash": "c5b2383f"
+    },
+    {
+      "index": 8,
+      "id": "9D7D5B23-0A55-3543-8105-E592E8A03A91",
+      "style": "Normal",
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "hash": "ecaf981a"
+    },
+    {
+      "index": 9,
+      "id": "26CC5ADB-DCFB-AD4E-8677-4B4AB0EBE227",
+      "style": "Normal",
+      "text": "Last paragraph.",
+      "hash": "db9df54b"
+    }
+  ],
+  "resolve_api": {
+    "id": "93E53491-1AB0-CE46-B12C-01CDF36A751F",
+    "api": {
+      "text": "Target paragraph whose ID must survive."
+    },
+    "apiAvailable": true,
+    "index": 5,
+    "text": "Target paragraph whose ID must survive."
+  },
+  "moved_paragraph_id": {
+    "error": "CONFLICT_NOT_FOUND",
+    "message": "paragraph id 45E60435-0438-2D41-88F0-53F3510346FB not resolvable"
+  },
+  "target_id_after_adjacent_insert": {
+    "original": "93E53491-1AB0-CE46-B12C-01CDF36A751F",
+    "now": "BEE45ECA-67CB-9949-B52E-9C827469C648",
+    "original_points_to": {
+      "id": "93E53491-1AB0-CE46-B12C-01CDF36A751F",
+      "api": {
+        "text": "Right after."
+      },
+      "apiAvailable": true,
+      "index": 6,
+      "text": "Right after."
+    }
+  },
+  "target_moved": {
+    "error": "CONFLICT_NOT_FOUND",
+    "message": "paragraph id 5B965FB5-A5C7-6143-9B75-EB0D92E0DA24 not resolvable"
+  },
+  "target_deleted": {
+    "error": "CONFLICT_NOT_FOUND",
+    "message": "paragraph id BEE45ECA-67CB-9949-B52E-9C827469C648 not resolvable"
+  },
+  "target_after_undo": {
+    "ok": {
+      "id": "BEE45ECA-67CB-9949-B52E-9C827469C648",
+      "api": {
+        "text": "Target paragraph whose ID must survive. (typed)"
+      },
+      "apiAvailable": true,
+      "index": 7,
+      "text": "Target paragraph whose ID must survive. (typed)"
+    }
+  },
+  "id_steps": [
+    {
+      "step": "paragraph inserted before (not adjacent)",
+      "op": {
+        "op": "insert_before",
+        "index": 1,
+        "text": "Inserted by the user."
+      },
+      "resolved": {
+        "ok": {
+          "id": "93E53491-1AB0-CE46-B12C-01CDF36A751F",
+          "api": {
+            "text": "Target paragraph whose ID must survive."
+          },
+          "apiAvailable": true,
+          "index": 6,
+          "text": "Target paragraph whose ID must survive."
+        }
+      }
+    },
+    {
+      "step": "preceding paragraph deleted",
+      "op": {
+        "op": "delete",
+        "index": 1
+      },
+      "resolved": {
+        "ok": {
+          "id": "93E53491-1AB0-CE46-B12C-01CDF36A751F",
+          "api": {
+            "text": "Target paragraph whose ID must survive."
+          },
+          "apiAvailable": true,
+          "index": 5,
+          "text": "Target paragraph whose ID must survive."
+        }
+      }
+    },
+    {
+      "step": "preceding paragraph moved below Echo (copy + delete)",
+      "op": {
+        "op": "move_after",
+        "index": 1,
+        "after": 6
+      },
+      "resolved": {
+        "ok": {
+          "id": "93E53491-1AB0-CE46-B12C-01CDF36A751F",
+          "api": {
+            "text": "Target paragraph whose ID must survive."
+          },
+          "apiAvailable": true,
+          "index": 4,
+          "text": "Target paragraph whose ID must survive."
+        }
+      }
+    },
+    {
+      "step": "text typed in a preceding paragraph",
+      "op": {
+        "op": "append_text",
+        "index": 2,
+        "text": " (typed)"
+      },
+      "resolved": {
+        "ok": {
+          "id": "93E53491-1AB0-CE46-B12C-01CDF36A751F",
+          "api": {
+            "text": "Target paragraph whose ID must survive."
+          },
+          "apiAvailable": true,
+          "index": 4,
+          "text": "Target paragraph whose ID must survive."
+        }
+      }
+    },
+    {
+      "step": "text typed inside the target",
+      "op": {
+        "op": "append_text",
+        "index": 4,
+        "text": " (typed)"
+      },
+      "resolved": {
+        "ok": {
+          "id": "93E53491-1AB0-CE46-B12C-01CDF36A751F",
+          "api": {
+            "text": "Target paragraph whose ID must survive. (typed)"
+          },
+          "apiAvailable": true,
+          "index": 4,
+          "text": "Target paragraph whose ID must survive. (typed)"
+        }
+      }
+    },
+    {
+      "step": "paragraph inserted directly before the target",
+      "op": {
+        "op": "insert_before",
+        "index": 4,
+        "text": "Right before."
+      },
+      "resolved": {
+        "ok": {
+          "id": "93E53491-1AB0-CE46-B12C-01CDF36A751F",
+          "api": {
+            "text": "Target paragraph whose ID must survive. (typed)"
+          },
+          "apiAvailable": true,
+          "index": 5,
+          "text": "Target paragraph whose ID must survive. (typed)"
+        }
+      }
+    },
+    {
+      "step": "paragraph inserted directly after the target",
+      "op": {
+        "op": "insert_after",
+        "index": 5,
+        "text": "Right after."
+      },
+      "resolved": {
+        "ok": {
+          "id": "93E53491-1AB0-CE46-B12C-01CDF36A751F",
+          "api": {
+            "text": "Right after."
+          },
+          "apiAvailable": true,
+          "index": 6,
+          "text": "Right after."
+        }
+      }
+    },
+    {
+      "step": "Enter pressed at the end of the target, then typing",
+      "op": {
+        "op": "enter_at_end",
+        "index": 5,
+        "text": "Typed after Enter."
+      },
+      "resolved": {
+        "ok": {
+          "id": "BEE45ECA-67CB-9949-B52E-9C827469C648",
+          "api": {
+            "text": "Typed after Enter."
+          },
+          "apiAvailable": true,
+          "index": 6,
+          "text": "Typed after Enter."
+        }
+      }
+    },
+    {
+      "step": "paragraph inserted before (tracking on)",
+      "op": {
+        "op": "insert_before",
+        "index": 1,
+        "text": "Tracked insert."
+      },
+      "resolved": {
+        "ok": {
+          "id": "5B965FB5-A5C7-6143-9B75-EB0D92E0DA24",
+          "api": {
+            "text": "Target paragraph whose ID must survive. (typed)"
+          },
+          "apiAvailable": true,
+          "index": 6,
+          "text": "Target paragraph whose ID must survive. (typed)"
+        }
+      }
+    },
+    {
+      "step": "tracked deletion before",
+      "resolved": {
+        "ok": {
+          "id": "5B965FB5-A5C7-6143-9B75-EB0D92E0DA24",
+          "api": {
+            "text": "Target paragraph whose ID must survive. (typed)"
+          },
+          "apiAvailable": true,
+          "index": 6,
+          "text": "Target paragraph whose ID must survive. (typed)"
+        }
+      },
+      "texts": [
+        "S3 spike fixture - do not save.",
+        "Tracked insert.",
+        "",
+        "Charlie paragraph gets edited. (typed)",
+        "Delta paragraph stays put.",
+        "Right before.",
+        "Target paragraph whose ID must survive. (typed)",
+        "Typed after Enter.",
+        "Right after.",
+        "Echo paragraph after the target.",
+        "Alpha paragraph moves around.",
+        "Comments are a conversation channel between the user and the agent.",
+        "The quick brown fox jumps over the lazy dog.",
+        "Last paragraph."
+      ]
+    }
+  ],
+  "word_user_name": "Thomas Popp",
+  "props_before": {
+    "author": "Thomas Popp",
+    "lastAuthor": ""
+  },
+  "revisions": [
+    {
+      "type": "Added",
+      "text": "sleepy cat",
+      "author": "Thomas Popp",
+      "date": "2026-11-27T14:35:00.000Z"
+    },
+    {
+      "type": "Deleted",
+      "text": "lazy dog",
+      "author": "Thomas Popp",
+      "date": "2026-11-27T14:35:00.000Z"
+    }
+  ],
+  "comment": {
+    "id": "2003457536",
+    "content": "[Calvin & Hobbes] Is this clear?",
+    "author": "Thomas Popp",
+    "email": "Thomas@chriesibaum.com",
+    "created": "2026-11-27T14:35:00.000Z"
+  },
+  "reply": {
+    "ok": {
+      "id": "1363953525",
+      "content": "[Calvin & Hobbes] A reply.",
+      "author": "Thomas Popp",
+      "email": "Thomas@chriesibaum.com",
+      "created": "2026-11-27T14:35:00.000Z"
+    }
+  },
+  "resolve": {
+    "ok": {
+      "id": "1003674447",
+      "resolved": true
+    }
+  },
+  "props_after": {
+    "author": "Thomas Popp",
+    "lastAuthor": ""
+  },
+  "ooxml_volatile": [
+    "--- ",
+    "+++ ",
+    "@@ -17 +17 @@",
+    "-<w:p w14:paraId=\"09D1CFCE\" w14:textId=\"77777777\" w:rsidR=\"00954E0C\" w:rsidRDefault=\"00954E0C\">",
+    "+<w:p w14:paraId=\"09D1CFCE\" w14:textId=\"77777777\" w:rsidR=\"00E00C94\" w:rsidRDefault=\"00E00C94\">",
+    "@@ -23 +23 @@",
+    "-<w:p w14:paraId=\"2631D5B7\" w14:textId=\"77777777\" w:rsidR=\"00954E0C\" w:rsidRDefault=\"00954E0C\">",
+    "+<w:p w14:paraId=\"2631D5B7\" w14:textId=\"77777777\" w:rsidR=\"00E00C94\" w:rsidRDefault=\"00E00C94\">",
+    "@@ -36 +36 @@",
+    "-<w:p w14:paraId=\"2CB2A0A7\" w14:textId=\"329C9534\" w:rsidR=\"00954E0C\" w:rsidDel=\"00431649\" w:rsidRDefault=\"00954E0C\">",
+    "+<w:p w14:paraId=\"2CB2A0A7\" w14:textId=\"329C9534\" w:rsidR=\"00E00C94\" w:rsidDel=\"00431649\" w:rsidRDefault=\"00E00C94\">",
+    "@@ -49 +49 @@",
+    "-<w:p w14:paraId=\"6D4C0660\" w14:textId=\"077107B4\" w:rsidR=\"00954E0C\" w:rsidRDefault=\"00954E0C\">",
+    "+<w:p w14:paraId=\"6D4C0660\" w14:textId=\"077107B4\" w:rsidR=\"00E00C94\" w:rsidRDefault=\"00E00C94\">",
+    "@@ -55 +55 @@",
+    "-<w:p w14:paraId=\"6AF11631\" w14:textId=\"77777777\" w:rsidR=\"00954E0C\" w:rsidRDefault=\"00954E0C\">",
+    "+<w:p w14:paraId=\"6AF11631\" w14:textId=\"77777777\" w:rsidR=\"00E00C94\" w:rsidRDefault=\"00E00C94\">",
+    "@@ -61 +61 @@",
+    "-<w:p w14:paraId=\"5867D4D1\" w14:textId=\"77777777\" w:rsidR=\"00954E0C\" w:rsidRDefault=\"00954E0C\">",
+    "+<w:p w14:paraId=\"5867D4D1\" w14:textId=\"77777777\" w:rsidR=\"00E00C94\" w:rsidRDefault=\"00E00C94\">",
+    "@@ -67 +67 @@",
+    "-<w:p w14:paraId=\"05D1F1F0\" w14:textId=\"77777777\" w:rsidR=\"00954E0C\" w:rsidRDefault=\"00954E0C\">",
+    "+<w:p w14:paraId=\"05D1F1F0\" w14:textId=\"77777777\" w:rsidR=\"00E00C94\" w:rsidRDefault=\"00E00C94\">",
+    "@@ -73 +73 @@",
+    "-<w:p w14:paraId=\"09DC82ED\" w14:textId=\"23300F91\" w:rsidR=\"00954E0C\" w:rsidRPr=\"00431649\" w:rsidRDefault=\"00954E0C\" w:rsidP=\"00431649\">",
+    "+<w:p w14:paraId=\"09DC82ED\" w14:textId=\"23300F91\" w:rsidR=\"00E00C94\" w:rsidRPr=\"00431649\" w:rsidRDefault=\"00E00C94\" w:rsidP=\"00431649\">",
+    "@@ -79 +79 @@",
+    "-<w:p w14:paraId=\"536868C9\" w14:textId=\"45EC0083\" w:rsidR=\"00954E0C\" w:rsidRDefault=\"00954E0C\">",
+    "+<w:p w14:paraId=\"536868C9\" w14:textId=\"45EC0083\" w:rsidR=\"00E00C94\" w:rsidRDefault=\"00E00C94\">",
+    "@@ -85 +85 @@",
+    "-<w:p w14:paraId=\"1CFBEAF2\" w14:textId=\"77777777\" w:rsidR=\"00954E0C\" w:rsidRDefault=\"00954E0C\">",
+    "+<w:p w14:paraId=\"1CFBEAF2\" w14:textId=\"77777777\" w:rsidR=\"00E00C94\" w:rsidRDefault=\"00E00C94\">",
+    "@@ -105 +105 @@",
+    "-<w:p w14:paraId=\"079A4439\" w14:textId=\"668F27EF\" w:rsidR=\"00954E0C\" w:rsidRPr=\"00431649\" w:rsidRDefault=\"00954E0C\" w:rsidP=\"00431649\">",
+    "+<w:p w14:paraId=\"079A4439\" w14:textId=\"668F27EF\" w:rsidR=\"00E00C94\" w:rsidRPr=\"00431649\" w:rsidRDefault=\"00E00C94\" w:rsidP=\"00431649\">",
+    "@@ -111 +111 @@",
+    "-<w:p w14:paraId=\"51A567F2\" w14:textId=\"77777777\" w:rsidR=\"00954E0C\" w:rsidRDefault=\"00954E0C\">",
+    "+<w:p w14:paraId=\"51A567F2\" w14:textId=\"77777777\" w:rsidR=\"00E00C94\" w:rsidRDefault=\"00E00C94\">",
+    "@@ -145 +145 @@",
+    "-<w:p w14:paraId=\"59998A5E\" w14:textId=\"55471DC3\" w:rsidR=\"00954E0C\" w:rsidRDefault=\"00954E0C\">"
+  ],
+  "cursor": {
+    "shown": {
+      "shown": true
+    },
+    "before": {
+      "selection": {
+        "text": "stays put",
+        "start": 103,
+        "end": 112
+      },
+      "saved": true,
+      "tracking": "TrackAll",
+      "ooxmlLength": 84986,
+      "comments": [
+        [
+          "1003674447",
+          "[Calvin & Hobbes] Resolve me.",
+          false
+        ],
+        [
+          "2003457536",
+          "[Calvin & Hobbes] Is this clear?",
+          false
+        ]
+      ],
+      "trackedChanges": [
+        [
+          "Added",
+          "Tracked insert.\r"
+        ],
+        [
+          "Deleted",
+          "Bravo paragraph with some words for the formatting check.\r"
+        ],
+        [
+          "Added",
+          "sleepy cat"
+        ],
+        [
+          "Deleted",
+          "lazy dog"
+        ]
+      ],
+      "props": {
+        "author": "Thomas Popp",
+        "lastAuthor": ""
+      },
+      "content": "612fd2c2a1aca239"
+    },
+    "during": {
+      "selection": {
+        "text": "stays put",
+        "start": 103,
+        "end": 112
+      },
+      "saved": true,
+      "tracking": "TrackAll",
+      "ooxmlLength": 84986,
+      "comments": [
+        [
+          "1003674447",
+          "[Calvin & Hobbes] Resolve me.",
+          false
+        ],
+        [
+          "2003457536",
+          "[Calvin & Hobbes] Is this clear?",
+          false
+        ]
+      ],
+      "trackedChanges": [
+        [
+          "Added",
+          "Tracked insert.\r"
+        ],
+        [
+          "Deleted",
+          "Bravo paragraph with some words for the formatting check.\r"
+        ],
+        [
+          "Added",
+          "sleepy cat"
+        ],
+        [
+          "Deleted",
+          "lazy dog"
+        ]
+      ],
+      "props": {
+        "author": "Thomas Popp",
+        "lastAuthor": ""
+      },
+      "content": "612fd2c2a1aca239"
+    },
+    "after": {
+      "selection": {
+        "text": "stays put",
+        "start": 103,
+        "end": 112
+      },
+      "saved": true,
+      "tracking": "TrackAll",
+      "ooxmlLength": 84986,
+      "comments": [
+        [
+          "1003674447",
+          "[Calvin & Hobbes] Resolve me.",
+          false
+        ],
+        [
+          "2003457536",
+          "[Calvin & Hobbes] Is this clear?",
+          false
+        ]
+      ],
+      "trackedChanges": [
+        [
+          "Added",
+          "Tracked insert.\r"
+        ],
+        [
+          "Deleted",
+          "Bravo paragraph with some words for the formatting check.\r"
+        ],
+        [
+          "Added",
+          "sleepy cat"
+        ],
+        [
+          "Deleted",
+          "lazy dog"
+        ]
+      ],
+      "props": {
+        "author": "Thomas Popp",
+        "lastAuthor": ""
+      },
+      "content": "612fd2c2a1aca239"
+    },
+    "clean_marked": true
+  },
+  "annotation": {
+    "shown": {
+      "ids": [
+        "{7303CE2D-9F4C-FE4E-B25A-EE75C59D733C}"
+      ]
+    },
+    "before": {
+      "selection": {
+        "text": "stays put",
+        "start": 103,
+        "end": 112
+      },
+      "saved": true,
+      "tracking": "TrackAll",
+      "ooxmlLength": 84986,
+      "comments": [
+        [
+          "1003674447",
+          "[Calvin & Hobbes] Resolve me.",
+          false
+        ],
+        [
+          "2003457536",
+          "[Calvin & Hobbes] Is this clear?",
+          false
+        ]
+      ],
+      "trackedChanges": [
+        [
+          "Added",
+          "Tracked insert.\r"
+        ],
+        [
+          "Deleted",
+          "Bravo paragraph with some words for the formatting check.\r"
+        ],
+        [
+          "Added",
+          "sleepy cat"
+        ],
+        [
+          "Deleted",
+          "lazy dog"
+        ]
+      ],
+      "props": {
+        "author": "Thomas Popp",
+        "lastAuthor": ""
+      },
+      "content": "612fd2c2a1aca239"
+    },
+    "during": {
+      "selection": {
+        "text": "stays put",
+        "start": 103,
+        "end": 112
+      },
+      "saved": true,
+      "tracking": "TrackAll",
+      "ooxmlLength": 84986,
+      "comments": [
+        [
+          "1003674447",
+          "[Calvin & Hobbes] Resolve me.",
+          false
+        ],
+        [
+          "2003457536",
+          "[Calvin & Hobbes] Is this clear?",
+          false
+        ]
+      ],
+      "trackedChanges": [
+        [
+          "Added",
+          "Tracked insert.\r"
+        ],
+        [
+          "Deleted",
+          "Bravo paragraph with some words for the formatting check.\r"
+        ],
+        [
+          "Added",
+          "sleepy cat"
+        ],
+        [
+          "Deleted",
+          "lazy dog"
+        ]
+      ],
+      "props": {
+        "author": "Thomas Popp",
+        "lastAuthor": ""
+      },
+      "content": "612fd2c2a1aca239"
+    },
+    "after": {
+      "selection": {
+        "text": "stays put",
+        "start": 103,
+        "end": 112
+      },
+      "saved": true,
+      "tracking": "TrackAll",
+      "ooxmlLength": 84986,
+      "comments": [
+        [
+          "1003674447",
+          "[Calvin & Hobbes] Resolve me.",
+          false
+        ],
+        [
+          "2003457536",
+          "[Calvin & Hobbes] Is this clear?",
+          false
+        ]
+      ],
+      "trackedChanges": [
+        [
+          "Added",
+          "Tracked insert.\r"
+        ],
+        [
+          "Deleted",
+          "Bravo paragraph with some words for the formatting check.\r"
+        ],
+        [
+          "Added",
+          "sleepy cat"
+        ],
+        [
+          "Deleted",
+          "lazy dog"
+        ]
+      ],
+      "props": {
+        "author": "Thomas Popp",
+        "lastAuthor": ""
+      },
+      "content": "612fd2c2a1aca239"
+    },
+    "clean_marked": true
+  },
+  "still_unsaved": true,
+  "checks": [
+    {
+      "check": "fixture inserted into an unsaved document",
+      "ok": true,
+      "detail": "Word 16.115.1122.2"
+    },
+    {
+      "check": "every paragraph has a uniqueLocalId",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "IDs are stable across Word.run batches",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "Document.getParagraphByUniqueLocalId available",
+      "ok": null,
+      "detail": "True → {'text': 'Target paragraph whose ID must survive.'}"
+    },
+    {
+      "check": "target ID survives: paragraph inserted before (not adjacent)",
+      "ok": true,
+      "detail": "index 6 (expected 6)"
+    },
+    {
+      "check": "target ID survives: preceding paragraph deleted",
+      "ok": true,
+      "detail": "index 5 (expected 5)"
+    },
+    {
+      "check": "target ID survives: preceding paragraph moved below Echo (copy + delete)",
+      "ok": true,
+      "detail": "index 4 (expected 4)"
+    },
+    {
+      "check": "ID of the moved paragraph itself",
+      "ok": null,
+      "detail": "{\"error\": \"CONFLICT_NOT_FOUND\", \"message\": \"paragraph id 45E60435-0438-2D41-88F0-53F3510346FB not resolvable\"}"
+    },
+    {
+      "check": "target ID survives: text typed in a preceding paragraph",
+      "ok": true,
+      "detail": "index 4 (expected 4)"
+    },
+    {
+      "check": "target ID survives: text typed inside the target",
+      "ok": true,
+      "detail": "index 4 (expected 4)"
+    },
+    {
+      "check": "target ID survives: paragraph inserted directly before the target",
+      "ok": true,
+      "detail": "index 5 (expected 5)"
+    },
+    {
+      "check": "target ID survives: paragraph inserted directly after the target",
+      "ok": false,
+      "detail": "index 6 (expected 5)"
+    },
+    {
+      "check": "target's own ID after an adjacent insert",
+      "ok": null,
+      "detail": "new ID BEE45ECA-67CB-9949-B52E-9C827469C648"
+    },
+    {
+      "check": "target ID survives: Enter pressed at the end of the target, then typing",
+      "ok": false,
+      "detail": "index 6 (expected 5)"
+    },
+    {
+      "check": "Echo ID after a paragraph was inserted directly after it",
+      "ok": null,
+      "detail": "changed"
+    },
+    {
+      "check": "untouched paragraph keeps ID: Delta paragraph stay…",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "untouched paragraph keeps ID: Comments are a conve…",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "untouched paragraph keeps ID: Last paragraph.…",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "target ID survives: paragraph inserted before (tracking on)",
+      "ok": true,
+      "detail": "index 6 (expected 6)"
+    },
+    {
+      "check": "target ID survives a tracked deletion before it",
+      "ok": true,
+      "detail": "index 6"
+    },
+    {
+      "check": "target moved itself (copy + delete)",
+      "ok": null,
+      "detail": "{\"error\": \"CONFLICT_NOT_FOUND\", \"message\": \"paragraph id 5B965FB5-A5C7-6143-9B75-EB0D92E0DA24 not resolvable\"}"
+    },
+    {
+      "check": "deleted target -> CONFLICT_NOT_FOUND (caller falls back to index+hash)",
+      "ok": true,
+      "detail": "{\"error\": \"CONFLICT_NOT_FOUND\", \"message\": \"paragraph id BEE45ECA-67CB-9949-B52E-9C827469C648 not resolvable\"}"
+    },
+    {
+      "check": "target ID after undoing its deletion",
+      "ok": null,
+      "detail": "{\"id\": \"BEE45ECA-67CB-9949-B52E-9C827469C648\", \"api\": {\"text\": \"Target paragraph whose ID must survive. (typed)\"}, \"apiAvailable\": true, \"index\": 7, \"text\": \"Target paragraph whose ID must survive. (typed)\"}"
+    },
+    {
+      "check": "Word user name (AppleScript, read-only)",
+      "ok": null,
+      "detail": "'Thomas Popp'"
+    },
+    {
+      "check": "revision author assigned by Word = Word user",
+      "ok": true,
+      "detail": "[{\"type\": \"Added\", \"text\": \"sleepy cat\", \"author\": \"Thomas Popp\", \"date\": \"2026-11-27T14:35:00.000Z\"}, {\"type\": \"Deleted\", \"text\": \"lazy dog\", \"author\": \"Thomas Popp\", \"date\": \"2026-11-27T14:35:00.000Z\"}]"
+    },
+    {
+      "check": "revision date assigned",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "comment author assigned by Word = Word user",
+      "ok": true,
+      "detail": "author='Thomas Popp' email='Thomas@chriesibaum.com'"
+    },
+    {
+      "check": "comment date assigned",
+      "ok": true,
+      "detail": "'2026-11-27T14:35:00.000Z'"
+    },
+    {
+      "check": "Comment.reply supported",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "reply author assigned by Word = Word user",
+      "ok": true,
+      "detail": "'Thomas Popp'"
+    },
+    {
+      "check": "reply nested under its thread",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "reply is not a separate top-level comment",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "Comment.resolved writable",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "resolve reads back",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "resolution leaves other comments unresolved",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "resolution can be reverted",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "document author / lastAuthor unchanged by agent edits (F13)",
+      "ok": true,
+      "detail": "{'author': 'Thomas Popp', 'lastAuthor': ''} -> {'author': 'Thomas Popp', 'lastAuthor': ''}"
+    },
+    {
+      "check": "cursor: baseline state is stable across reads",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "cursor: raw getOoxml() differs between two reads",
+      "ok": null,
+      "detail": "normalized away"
+    },
+    {
+      "check": "cursor: selection unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "cursor: saved unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "cursor: tracking unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "cursor: content unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "cursor: comments unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "cursor: trackedChanges unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "cursor: props unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "cursor: adds no undo entry (one undo reverts the preceding edit)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "annotation: baseline state is stable across reads",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "annotation: raw getOoxml() differs between two reads",
+      "ok": null,
+      "detail": "normalized away"
+    },
+    {
+      "check": "annotation: selection unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "annotation: saved unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "annotation: tracking unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "annotation: content unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "annotation: comments unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "annotation: trackedChanges unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "annotation: props unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "annotation: adds no undo entry (one undo reverts the preceding edit)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "critique annotation verdict",
+      "ok": null,
+      "detail": "meets the hard rule in this run"
+    },
+    {
+      "check": "document still unsaved at end",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "finished": "2026-11-27T15:36:12"
+}

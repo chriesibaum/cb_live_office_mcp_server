@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+  xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+  xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+  xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"
+  xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0"
+  office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text">
+ <office:settings>
+  <config:config-item-set config:name="ooo:configuration-settings">
+   <config:config-item config:name="RecordChanges" config:type="boolean">true</config:config-item>
+  </config:config-item-set>
+ </office:settings>
+ <office:automatic-styles>
+  <style:style style:name="T1" style:family="text"><style:text-properties fo:font-weight="bold"/></style:style>
+ </office:automatic-styles>
+ <office:body>
+  <office:text>
+   <text:tracked-changes text:track-changes="true"/>
+   <text:h text:outline-level="1">S3 spike fixture</text:h>
+   <text:p>Alpha paragraph moves around.</text:p>
+   <text:p>Bravo paragraph with <text:span text:style-name="T1">bold words</text:span> for the formatting check.</text:p>
+   <text:p>Charlie paragraph gets cut and pasted.</text:p>
+   <text:p>Delta paragraph stays put.</text:p>
+   <text:p>Target paragraph whose ID must survive.</text:p>
+   <text:p>Echo paragraph after the target.</text:p>
+   <text:p>Comments are a conversation channel between the user and the agent.</text:p>
+   <text:p>The quick brown fox jumps over the lazy dog.</text:p>
+   <text:p>Last paragraph.</text:p>
+  </office:text>
+ </office:body>
+</office:document>

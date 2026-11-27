@@ -1,0 +1,726 @@
+{
+  "date": "2026-11-27T15:44:21",
+  "mode": "headless",
+  "profile_user": "S2 Tester",
+  "checks": [
+    {
+      "check": "LibreOffice build",
+      "ok": null,
+      "detail": "LibreOffice 26.2.0.3 · Python 3.12.12"
+    },
+    {
+      "check": "fixture open, unsaved, tracking on",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "helper assigns IDs to every paragraph",
+      "ok": true,
+      "detail": "10 paragraphs"
+    },
+    {
+      "check": "IDs are stable across reads (same SwXParagraph per node)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "read-only xml:id (MetadataReference) of target",
+      "ok": null,
+      "detail": "None"
+    },
+    {
+      "check": "reading MetadataReference changes nothing",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "target ID survives: paragraph inserted before",
+      "ok": true,
+      "detail": "index 6 (expected 6)"
+    },
+    {
+      "check": "target ID survives: preceding paragraph deleted",
+      "ok": true,
+      "detail": "index 5 (expected 5)"
+    },
+    {
+      "check": "target ID survives: preceding paragraph moved below (Ctrl+Alt+Down)",
+      "ok": true,
+      "detail": "index 4 (expected 4)"
+    },
+    {
+      "check": "ID of the moved paragraph itself (MoveDown)",
+      "ok": null,
+      "detail": "index 5"
+    },
+    {
+      "check": "target ID survives: preceding paragraph cut and pasted below",
+      "ok": true,
+      "detail": "index 3 (expected 3)"
+    },
+    {
+      "check": "ID of the cut-and-pasted paragraph itself",
+      "ok": null,
+      "detail": "CONFLICT_NOT_FOUND"
+    },
+    {
+      "check": "target ID survives: text typed inside the target",
+      "ok": true,
+      "detail": "index 3 (expected 3)"
+    },
+    {
+      "check": "target ID survives: Enter at the start of the target, then typing",
+      "ok": true,
+      "detail": "index 4 (expected 4)"
+    },
+    {
+      "check": "target ID survives: Enter at the end of the target, then typing",
+      "ok": false,
+      "detail": "index 5 (expected 4)"
+    },
+    {
+      "check": "target's own ID after Enter at its end",
+      "ok": null,
+      "detail": "new ID lp12; old ID lp6 now names the new paragraph after it"
+    },
+    {
+      "check": "untouched paragraph keeps ID: Delta paragraph stay…",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "untouched paragraph keeps ID: Echo paragraph after…",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "untouched paragraph keeps ID: Last paragraph.…",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "target ID survives: paragraph inserted before (tracking on)",
+      "ok": true,
+      "detail": "index 5 (expected 5)"
+    },
+    {
+      "check": "target ID survives a tracked deletion before it",
+      "ok": true,
+      "detail": "index 5 (tracked-deleted paragraph stays in the body until accepted)"
+    },
+    {
+      "check": "target moved itself (Ctrl+Alt+Up)",
+      "ok": null,
+      "detail": "index 4"
+    },
+    {
+      "check": "deleted target -> CONFLICT_NOT_FOUND (caller falls back to index+hash)",
+      "ok": true,
+      "detail": "{\"error\": \"CONFLICT_NOT_FOUND\", \"data\": {\"error\": \"CONFLICT_NOT_FOUND\", \"alive\": false}}"
+    },
+    {
+      "check": "target ID after undoing its deletion",
+      "ok": null,
+      "detail": "CONFLICT_NOT_FOUND"
+    },
+    {
+      "check": "revision author assigned by LibreOffice = profile user",
+      "ok": true,
+      "detail": "[{\"type\": \"Delete\", \"author\": \"S2 Tester\", \"comment\": \"\", \"date\": \"2026-11-27T15:44\", \"text\": null}, {\"type\": \"Insert\", \"author\": \"S2 Tester\", \"comment\": \"\", \"date\": \"2026-11-27T15:44\", \"text\": null}]"
+    },
+    {
+      "check": "revision date assigned",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "comment via UNO insertTextContent: author/date",
+      "ok": null,
+      "detail": "author='' date='0000-00-00T00:00:00'"
+    },
+    {
+      "check": "reply via UNO: author/date",
+      "ok": null,
+      "detail": "author='' date='0000-00-00T00:00:00'"
+    },
+    {
+      "check": "comment via .uno:InsertAnnotation: author/date",
+      "ok": null,
+      "detail": "author='S2 Tester' date='2026-11-27T15:44:20' content='[Calvin & Hobbes] native comment'"
+    },
+    {
+      "check": ".uno:InsertAnnotation side effects",
+      "ok": null,
+      "detail": "selection restored=True, undo entries +1, top=['native comment']"
+    },
+    {
+      "check": "document Author / ModifiedBy unchanged by agent edits (F13)",
+      "ok": true,
+      "detail": "{'author': 'S2 Tester', 'modified_by': ''} -> {'author': 'S2 Tester', 'modified_by': ''}"
+    },
+    {
+      "check": "precondition: unmodified document with a user selection",
+      "ok": true,
+      "detail": "'paragraph'"
+    },
+    {
+      "check": "status indicator available",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "cursor leaves selection unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "cursor leaves view_cursor unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "cursor leaves modified unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "cursor leaves undo unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "cursor leaves redo unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "cursor leaves fingerprint unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "cursor leaves redlines unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "cursor leaves comments unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "cursor leaves doc_props unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "cursor leaves track_changes unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "cursor around an edit adds no undo entry of its own",
+      "ok": true,
+      "detail": "top=['Calvin & Hobbes: replace text']"
+    },
+    {
+      "check": "user selection unchanged across cursor + edit",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "document still unsaved at end",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "observations": {
+    "hello": {
+      "libreoffice": "LibreOffice 26.2.0.3",
+      "python": "3.12.12",
+      "pid": 24471,
+      "thread": "MainThread"
+    },
+    "ids_initial": [
+      {
+        "index": 0,
+        "id": "lp1",
+        "text": "S3 spike fixture",
+        "hash": "c3f3abf3"
+      },
+      {
+        "index": 1,
+        "id": "lp2",
+        "text": "Alpha paragraph moves around.",
+        "hash": "d6da4935"
+      },
+      {
+        "index": 2,
+        "id": "lp3",
+        "text": "Bravo paragraph with bold words for the formatting check.",
+        "hash": "1d12b87c"
+      },
+      {
+        "index": 3,
+        "id": "lp4",
+        "text": "Charlie paragraph gets cut and pasted.",
+        "hash": "cb5a134c"
+      },
+      {
+        "index": 4,
+        "id": "lp5",
+        "text": "Delta paragraph stays put.",
+        "hash": "f674dced"
+      },
+      {
+        "index": 5,
+        "id": "lp12",
+        "text": "Target paragraph whose ID must survive.",
+        "hash": "1f8e30e9"
+      },
+      {
+        "index": 6,
+        "id": "lp7",
+        "text": "Echo paragraph after the target.",
+        "hash": "e808ffbf"
+      },
+      {
+        "index": 7,
+        "id": "lp8",
+        "text": "Comments are a conversation channel between the user and the agent.",
+        "hash": "57a2b2ff"
+      },
+      {
+        "index": 8,
+        "id": "lp9",
+        "text": "The quick brown fox jumps over the lazy dog.",
+        "hash": "408d9438"
+      },
+      {
+        "index": 9,
+        "id": "lp10",
+        "text": "Last paragraph.",
+        "hash": "442bfc68"
+      }
+    ],
+    "moved_paragraph_id": {
+      "index": 5,
+      "text": "Alpha paragraph moves around.",
+      "by": "identity"
+    },
+    "cut_paragraph_id": {
+      "error": "CONFLICT_NOT_FOUND",
+      "data": {
+        "error": "CONFLICT_NOT_FOUND",
+        "alive": false
+      }
+    },
+    "split_neighbours": [
+      {
+        "index": 3,
+        "id": "lp11",
+        "text": "Right before.",
+        "hash": "3ef0c97d"
+      },
+      {
+        "index": 4,
+        "id": "lp12",
+        "text": "Target paragraph whose ID must survive. (typed)",
+        "hash": "5eeb0bda"
+      },
+      {
+        "index": 5,
+        "id": "lp6",
+        "text": "Right after.",
+        "hash": "b239fa31"
+      }
+    ],
+    "target_moved_up": {
+      "index": 4,
+      "text": "Target paragraph whose ID must survive. (typed)",
+      "by": "identity"
+    },
+    "target_deleted": {
+      "error": "CONFLICT_NOT_FOUND",
+      "data": {
+        "error": "CONFLICT_NOT_FOUND",
+        "alive": false
+      }
+    },
+    "target_after_undo": {
+      "error": "CONFLICT_NOT_FOUND",
+      "data": {
+        "error": "CONFLICT_NOT_FOUND",
+        "alive": false
+      }
+    },
+    "id_steps": [
+      {
+        "step": "paragraph inserted before",
+        "op": {
+          "op": "insert_before",
+          "index": 1,
+          "text": "Inserted by the user."
+        },
+        "resolved": {
+          "index": 6,
+          "text": "Target paragraph whose ID must survive.",
+          "by": "identity"
+        }
+      },
+      {
+        "step": "preceding paragraph deleted",
+        "op": {
+          "op": "delete",
+          "index": 1
+        },
+        "resolved": {
+          "index": 5,
+          "text": "Target paragraph whose ID must survive.",
+          "by": "identity"
+        }
+      },
+      {
+        "step": "preceding paragraph moved below (Ctrl+Alt+Down)",
+        "op": {
+          "op": "move_down",
+          "index": 1,
+          "times": 4
+        },
+        "resolved": {
+          "index": 4,
+          "text": "Target paragraph whose ID must survive.",
+          "by": "identity"
+        }
+      },
+      {
+        "step": "preceding paragraph cut and pasted below",
+        "op": {
+          "op": "cut_paste_after",
+          "index": 2,
+          "after": 4
+        },
+        "resolved": {
+          "index": 3,
+          "text": "Target paragraph whose ID must survive.",
+          "by": "identity"
+        }
+      },
+      {
+        "step": "text typed inside the target",
+        "op": {
+          "op": "append_text",
+          "index": 3,
+          "text": " (typed)"
+        },
+        "resolved": {
+          "index": 3,
+          "text": "Target paragraph whose ID must survive. (typed)",
+          "by": "identity"
+        }
+      },
+      {
+        "step": "Enter at the start of the target, then typing",
+        "op": {
+          "op": "enter_at_start",
+          "index": 3,
+          "text": "Right before."
+        },
+        "resolved": {
+          "index": 4,
+          "text": "Target paragraph whose ID must survive. (typed)",
+          "by": "identity"
+        }
+      },
+      {
+        "step": "Enter at the end of the target, then typing",
+        "op": {
+          "op": "enter_at_end",
+          "index": 4,
+          "text": "Right after."
+        },
+        "resolved": {
+          "index": 5,
+          "text": "Right after.",
+          "by": "identity"
+        }
+      },
+      {
+        "step": "paragraph inserted before (tracking on)",
+        "op": {
+          "op": "insert_before",
+          "index": 1,
+          "text": "Tracked insert."
+        },
+        "resolved": {
+          "index": 5,
+          "text": "Target paragraph whose ID must survive. (typed)",
+          "by": "identity"
+        }
+      },
+      {
+        "step": "tracked deletion before",
+        "resolved": {
+          "index": 5,
+          "text": "Target paragraph whose ID must survive. (typed)",
+          "by": "identity"
+        },
+        "texts": [
+          "S3 spike fixture",
+          "Tracked insert.",
+          "",
+          "Delta paragraph stays put.",
+          "Right before.",
+          "Target paragraph whose ID must survive. (typed)",
+          "Right after.",
+          "Alpha paragraph moves around.",
+          "Charlie paragraph gets cut and pasted.",
+          "Echo paragraph after the target.",
+          "Comments are a conversation channel between the user and the agent.",
+          "The quick brown fox jumps over the lazy dog.",
+          "Last paragraph."
+        ]
+      }
+    ],
+    "doc_props_before": {
+      "author": "S2 Tester",
+      "modified_by": ""
+    },
+    "revisions": [
+      {
+        "type": "Delete",
+        "author": "S2 Tester",
+        "comment": "",
+        "date": "2026-11-27T15:44",
+        "text": null
+      },
+      {
+        "type": "Insert",
+        "author": "S2 Tester",
+        "comment": "",
+        "date": "2026-11-27T15:44",
+        "text": null
+      }
+    ],
+    "uno_comment": {
+      "name": "__Annotation__120_1806762121",
+      "author": "",
+      "initials": "",
+      "content": "[Calvin & Hobbes] UNO comment.",
+      "anchor_text": "conversation channel",
+      "parent_name": "",
+      "resolved": false,
+      "date": "0000-00-00T00:00:00"
+    },
+    "uno_reply": {
+      "name": "",
+      "author": "",
+      "initials": "",
+      "content": "[Calvin & Hobbes] UNO reply.",
+      "anchor_text": "",
+      "parent_name": "__Annotation__120_1806762121",
+      "resolved": false,
+      "date": "0000-00-00T00:00:00"
+    },
+    "native_comment": [
+      {
+        "name": "__Annotation__137_1806762121",
+        "author": "S2 Tester",
+        "initials": "",
+        "content": "[Calvin & Hobbes] native comment",
+        "anchor_text": "quick brown fox",
+        "parent_name": "",
+        "resolved": false,
+        "date": "2026-11-27T15:44:20"
+      }
+    ],
+    "native_comment_state": {
+      "before": {
+        "selection": [
+          {
+            "text": "Target paragraph whose ID must survive. (typed)\n",
+            "start": 118,
+            "end": 166
+          }
+        ],
+        "view_cursor": {
+          "start": 118,
+          "end": 166
+        },
+        "modified": true,
+        "undo": [
+          "Calvin & Hobbes: reply",
+          "Calvin & Hobbes: comment",
+          "Calvin & Hobbes: replace text",
+          "Move paragraphs",
+          "Insert $1",
+          "New Paragraph",
+          "Typing: “Tracked insert.”",
+          "Typing: “Right after.”",
+          "New Paragraph",
+          "New Paragraph",
+          "Typing: “Right before.”",
+          "Typing: “ (typed)”",
+          "Paste clipboard",
+          "Insert $1",
+          "Move paragraphs",
+          "Move paragraphs",
+          "Move paragraphs",
+          "Move paragraphs",
+          "Insert $1",
+          "New Paragraph",
+          "Typing: “Inserted...e user.”"
+        ],
+        "redo": [],
+        "fingerprint": "3c182bb6e1f14393",
+        "redlines": 5,
+        "comments": [
+          [
+            "__Annotation__120_1806762121",
+            "[Calvin & Hobbes] UNO comment."
+          ],
+          [
+            "",
+            "[Calvin & Hobbes] UNO reply."
+          ]
+        ],
+        "doc_props": {
+          "author": "S2 Tester",
+          "modified_by": ""
+        },
+        "track_changes": true
+      },
+      "after": {
+        "selection": [
+          {
+            "text": "Target paragraph whose ID must survive. (typed)\n",
+            "start": 118,
+            "end": 166
+          }
+        ],
+        "view_cursor": {
+          "start": 118,
+          "end": 166
+        },
+        "modified": true,
+        "undo": [
+          "native comment",
+          "Calvin & Hobbes: reply",
+          "Calvin & Hobbes: comment",
+          "Calvin & Hobbes: replace text",
+          "Move paragraphs",
+          "Insert $1",
+          "New Paragraph",
+          "Typing: “Tracked insert.”",
+          "Typing: “Right after.”",
+          "New Paragraph",
+          "New Paragraph",
+          "Typing: “Right before.”",
+          "Typing: “ (typed)”",
+          "Paste clipboard",
+          "Insert $1",
+          "Move paragraphs",
+          "Move paragraphs",
+          "Move paragraphs",
+          "Move paragraphs",
+          "Insert $1",
+          "New Paragraph",
+          "Typing: “Inserted...e user.”"
+        ],
+        "redo": [],
+        "fingerprint": "1133a7d504295f78",
+        "redlines": 6,
+        "comments": [
+          [
+            "__Annotation__120_1806762121",
+            "[Calvin & Hobbes] UNO comment."
+          ],
+          [
+            "__Annotation__137_1806762121",
+            "[Calvin & Hobbes] native comment"
+          ],
+          [
+            "",
+            "[Calvin & Hobbes] UNO reply."
+          ]
+        ],
+        "doc_props": {
+          "author": "S2 Tester",
+          "modified_by": ""
+        },
+        "track_changes": true
+      }
+    },
+    "doc_props_after": {
+      "author": "S2 Tester",
+      "modified_by": ""
+    },
+    "cursor_before": {
+      "selection": [
+        {
+          "text": "paragraph",
+          "start": 39,
+          "end": 48
+        }
+      ],
+      "view_cursor": {
+        "start": 39,
+        "end": 48
+      },
+      "modified": false,
+      "undo": [
+        "native comment",
+        "Calvin & Hobbes: reply",
+        "Calvin & Hobbes: comment",
+        "Calvin & Hobbes: replace text",
+        "Move paragraphs",
+        "Insert $1",
+        "New Paragraph",
+        "Typing: “Tracked insert.”",
+        "Typing: “Right after.”",
+        "New Paragraph",
+        "New Paragraph",
+        "Typing: “Right before.”",
+        "Typing: “ (typed)”",
+        "Paste clipboard",
+        "Insert $1",
+        "Move paragraphs",
+        "Move paragraphs",
+        "Move paragraphs",
+        "Move paragraphs",
+        "Insert $1",
+        "New Paragraph",
+        "Typing: “Inserted...e user.”"
+      ],
+      "redo": [],
+      "fingerprint": "1133a7d504295f78",
+      "redlines": 6,
+      "comments": [
+        [
+          "__Annotation__120_1806762121",
+          "[Calvin & Hobbes] UNO comment."
+        ],
+        [
+          "__Annotation__137_1806762121",
+          "[Calvin & Hobbes] native comment"
+        ],
+        [
+          "",
+          "[Calvin & Hobbes] UNO reply."
+        ]
+      ],
+      "doc_props": {
+        "author": "S2 Tester",
+        "modified_by": ""
+      },
+      "track_changes": true
+    },
+    "final": {
+      "id": "1",
+      "title": "Untitled 1",
+      "url": "",
+      "modified": true,
+      "track_changes": true
+    }
+  }
+}

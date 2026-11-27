@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CB Live Office S1</title>
+  <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+  <style>
+    body { font: 13px -apple-system, system-ui, sans-serif; margin: 12px; color: #222; background: #fff; }
+    h1 { font-size: 14px; margin: 0 0 8px; }
+    #state { font-weight: 600; }
+    .ok { color: #1a7f37; } .bad { color: #b01e2d; }
+    #cursor { border: 1px solid #c8d6f0; background: #eef3fc; padding: 6px 8px; margin: 8px 0; border-radius: 4px; }
+    #cursor button { margin-left: 6px; }
+    #log { font: 11px ui-monospace, Menlo, monospace; white-space: pre-wrap; max-height: 60vh; overflow: auto; background: #f6f6f6; padding: 6px; }
+  </style>
+</head>
+<body>
+  <h1>CB Live Office · S1 spike</h1>
+  <p>Bridge: <span id="state">starting…</span></p>
+  <p id="api"></p>
+  <div id="cursor" hidden><span id="cursor-text"></span><button id="jump" type="button">Jump to</button></div>
+  <div id="log"></div>
+  <script>window.S1_CONFIG = { wssUrl: __WSS_URL__, token: __TOKEN__ };</script>
+  <script src="commands.js"></script>
+  <script src="s3commands.js"></script>
+  <script src="taskpane.js"></script>
+</body>
+</html>

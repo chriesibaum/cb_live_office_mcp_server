@@ -1,0 +1,214 @@
+{
+  "started": "2026-11-27T14:45:16",
+  "word_bundle_version": "16.115.26112215",
+  "cert_trusted": true,
+  "info": {
+    "host": "Word",
+    "platform": "Mac",
+    "version": "16.115.1122.2",
+    "apiSets": {
+      "WordApi": [
+        "1.1",
+        "1.2",
+        "1.3",
+        "1.4",
+        "1.5",
+        "1.6",
+        "1.7",
+        "1.8",
+        "1.9"
+      ],
+      "WordApiDesktop": [
+        "1.1",
+        "1.2",
+        "1.3",
+        "1.4",
+        "1.5"
+      ],
+      "WordApiHiddenDocument": [
+        "1.3",
+        "1.4",
+        "1.5"
+      ]
+    },
+    "required": {
+      "name": "WordApi",
+      "version": "1.4"
+    },
+    "requiredSupported": true,
+    "documentUrl": "",
+    "saved": false
+  },
+  "fixture": {
+    "inserted": true,
+    "previousMode": "Off"
+  },
+  "tracking_initial": "Off",
+  "variants": [
+    {
+      "name": "single_sync",
+      "paragraph": 1,
+      "old": "quick brown fox",
+      "new": "slow green turtle",
+      "split_sync": false,
+      "read_paragraph": {
+        "index": 1,
+        "id": "0CE5C582-9463-FC41-93A1-7EA45C96F478",
+        "style": "Normal",
+        "text": "The quick brown fox jumps over the lazy dog.",
+        "hash": "ecaf981a"
+      },
+      "edit": {
+        "matches": 1,
+        "trackingMode": "TrackAll",
+        "commentId": "630185556",
+        "syncs": 3
+      },
+      "after": {
+        "paragraph": {
+          "index": 1,
+          "id": "0CE5C582-9463-FC41-93A1-7EA45C96F478",
+          "style": "Normal",
+          "text": "The slow green turtle jumps over the lazy dog.",
+          "hash": "73fdbbf4"
+        },
+        "new_comments": [
+          {
+            "id": "630185556",
+            "content": "[Calvin & Hobbes] edited",
+            "author": "Thomas Popp",
+            "resolved": false,
+            "created": "2026-11-27T13:45:00.000Z",
+            "anchor": "slow green turtle"
+          }
+        ],
+        "tracked_changes": [
+          {
+            "type": "Added",
+            "text": "slow green turtle",
+            "author": "Thomas Popp",
+            "date": "2026-11-27T13:45:00.000Z"
+          },
+          {
+            "type": "Deleted",
+            "text": "quick brown fox",
+            "author": "Thomas Popp",
+            "date": "2026-11-27T13:45:00.000Z"
+          }
+        ]
+      },
+      "checks": {
+        "text_replaced": true,
+        "tracking_on": true,
+        "revisions_recorded": true,
+        "marker_comment_added": true,
+        "marker_anchor": "slow green turtle",
+        "undo_restored_text": true,
+        "undo_removed_marker": true,
+        "one_undo_removes_both": true
+      },
+      "undo_method": "osascript applescript: true",
+      "after_undo": {
+        "paragraph": {
+          "index": 1,
+          "id": "0CE5C582-9463-FC41-93A1-7EA45C96F478",
+          "style": "Normal",
+          "text": "The quick brown fox jumps over the lazy dog.",
+          "hash": "ecaf981a"
+        },
+        "comments": 0,
+        "tracked_changes": []
+      }
+    },
+    {
+      "name": "split_sync",
+      "paragraph": 2,
+      "old": "five dozen",
+      "new": "six dozen",
+      "split_sync": true,
+      "read_paragraph": {
+        "index": 2,
+        "id": "A7B72A7C-FBF9-284C-81DD-1848A3E8A185",
+        "style": "Normal",
+        "text": "Pack my box with five dozen liquor jugs.",
+        "hash": "9bd67de8"
+      },
+      "edit": {
+        "matches": 1,
+        "trackingMode": "TrackAll",
+        "commentId": "535357822",
+        "syncs": 4
+      },
+      "after": {
+        "paragraph": {
+          "index": 2,
+          "id": "A7B72A7C-FBF9-284C-81DD-1848A3E8A185",
+          "style": "Normal",
+          "text": "Pack my box with six dozen liquor jugs.",
+          "hash": "c9e54446"
+        },
+        "new_comments": [
+          {
+            "id": "535357822",
+            "content": "[Calvin & Hobbes] edited",
+            "author": "Thomas Popp",
+            "resolved": false,
+            "created": "2026-11-27T13:45:00.000Z",
+            "anchor": "six dozen"
+          }
+        ],
+        "tracked_changes": [
+          {
+            "type": "Added",
+            "text": "six dozen",
+            "author": "Thomas Popp",
+            "date": "2026-11-27T13:45:00.000Z"
+          },
+          {
+            "type": "Deleted",
+            "text": "five dozen",
+            "author": "Thomas Popp",
+            "date": "2026-11-27T13:45:00.000Z"
+          }
+        ]
+      },
+      "checks": {
+        "text_replaced": true,
+        "tracking_on": true,
+        "revisions_recorded": true,
+        "marker_comment_added": true,
+        "marker_anchor": "six dozen",
+        "undo_restored_text": false,
+        "undo_removed_marker": true,
+        "one_undo_removes_both": false
+      },
+      "undo_method": "osascript applescript: true",
+      "after_undo": {
+        "paragraph": {
+          "index": 2,
+          "id": "A7B72A7C-FBF9-284C-81DD-1848A3E8A185",
+          "style": "Normal",
+          "text": "Pack my box with six dozen liquor jugs.",
+          "hash": "c9e54446"
+        },
+        "comments": 0,
+        "tracked_changes": [
+          {
+            "type": "Added",
+            "text": "six dozen",
+            "author": "Thomas Popp",
+            "date": "2026-11-27T13:45:00.000Z"
+          },
+          {
+            "type": "Deleted",
+            "text": "five dozen",
+            "author": "Thomas Popp",
+            "date": "2026-11-27T13:45:00.000Z"
+          }
+        ]
+      }
+    }
+  ],
+  "still_unsaved": true,
+  "finished": "2026-11-27T14:45:27"
+}

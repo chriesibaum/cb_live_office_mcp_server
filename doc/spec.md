@@ -1,0 +1,333 @@
+# Chriesibaum's Live Office MCP Server — Specification
+
+| | |
+|---|---|
+| **Status** | Draft v0.4 |
+| **Name** | Chriesibaum's live office MCP server — package `cb_live_office_mcp_server`, CLI `cb-live-office` |
+| **License** | Apache-2.0 |
+| **Last updated** | 2026-11-27 |
+
+---
+
+## 1. Purpose
+
+An MCP server that lets an AI agent (e.g. Claude Code) **edit a document that is open in a word processor at the same time a human is editing it**. The agent's changes appear live in the user's editor, ideally as tracked changes, without saving, reloading, or overwriting the user's work.
+
+The core idea: there is only one copy of the truth — the document held in memory by the running word processor. The agent never touches the file on disk; it drives the application through its automation API.
+
+## 2. Requirements
+
+### 2.1 Functional
+
+| ID | Requirement | Priority |
+|---|---|---|
+| F1 | Support **Microsoft Word** | Must |
+| F2 | Support **LibreOffice Writer** | Must |
+| F3 | **Live co-editing**: agent edits the open document in place; user sees changes immediately and can keep typing elsewhere | Must |
+| F4 | Agent can read the document (full text, outline, a range, the user's current selection) | Must |
+| F5 | Agent can make edits (replace text, insert/delete paragraphs, replace selection) | Must |
+| F6 | Agent edits can be recorded as **tracked changes** so the user can accept/reject them | Must |
+| F7 | Agent can read, add and reply to **comments** (comments as a conversation channel; the agent picks up new comments when prompted or via `wait_for_comments`) | Should |
+| F8 | Agent can apply paragraph styles (Heading 1, List, …) | Should |
+| F9 | Edits must not clobber concurrent user edits (see §5) | Must |
+| F10 | Tables, images, footnotes | Could (later) |
+| F11 | Agent comments and edits are recognisable as coming from the **agent label** (user-configurable, default **"Calvin & Hobbes"**) by marking them in the content, **without touching any author setting** — see §5.1 | Should |
+| F13 | The server **never changes author information**: not the editor's user profile/identity, not document metadata (Author, Last modified by, …), not the author of revisions or comments. **One exception (D37):** on a comment the agent itself creates in LibreOffice, the helper fills Author, Initials and Date with the current profile user and time, the values LibreOffice would assign if the user typed it | Must |
+| F12 | Several agent sessions can work at the same time, against the same or different documents, through **one shared daemon** | Must |
+| F14 | **Agent cursor**: while the agent edits, the user can see *where* it is working — without changing the document (§5.2) | Must (v1) |
+| F15 | **Session overview**: the user can see which agent sessions are connected and what each did last — in the status UI only, never in the document | Should |
+
+### 2.2 Non-functional
+
+| ID | Requirement | Priority |
+|---|---|---|
+| N1 | Runs on **macOS and Windows** (Word + LibreOffice) and **Linux (LibreOffice only)** | Must |
+| N2 | Server written in **Python** | Should |
+| N3 | Local only — no document content leaves the machine except via the agent itself | Must |
+| N4 | A single agent edit is one undo step in the editor | Should |
+| N5 | Typical read/edit round-trip < 500 ms on a 50-page document | Should |
+| N6 | Never saves the document automatically; saving is the user's action | Must |
+| N7 | Supported versions: **current release and newer only** — Microsoft 365 Word desktop (current channel); LibreOffice desktop, current stable branch and newer. **Desktop apps only — no web versions** (Word on the web, LibreOffice Online/Collabora). No support for perpetual Office 2019/2021/2024 or older LibreOffice. Exact minimums are pinned at the spike (§11). | Must |
+
+## 3. Editor access per OS
+
+| | macOS | Windows | Linux |
+|---|---|---|---|
+| **Word desktop** | Office.js add-in | Office.js add-in | out of scope |
+| **LibreOffice** | UNO (in-process extension) | UNO (in-process extension) | UNO (in-process extension) |
+
+See D1 and D2 in §13.
+
+## 4. Architecture
+
+```
+┌──────────────┐ MCP  ┌─────────┐
+│ Agent A      │◄────►│ shim A  │──┐
+└──────────────┘stdio └─────────┘  │  local IPC (Unix socket /
+┌──────────────┐ MCP  ┌─────────┐  │  Windows named pipe)
+│ Agent B      │◄────►│ shim B  │──┤
+└──────────────┘stdio └─────────┘  ▼
+                               ┌─────────────────────────────────────────┐
+                               │ cb-live-office daemon (Python, asyncio) │
+                               │  session registry · per-doc edit queue  │
+                               │  tool defs ─► Document service          │
+                               │                 │  (addressing, conflict│
+                               │                 │   checks, markdown)   │
+                               │        ┌────────┴────────┐              │
+                               │   WordBackend     LibreOfficeBackend    │
+                               └────────┬────────────────┬───────────────┘
+                          wss://localhost│                │ line-delimited JSON-RPC over a
+                                         │                │ user-only Unix socket (daemon connects)
+                                         ▼                ▼
+                         ┌────────────────────┐  ┌──────────────────────────────┐
+                         │ Office.js add-in   │  │ LibreOffice (soffice)        │
+                         │ (task pane, JS)    │  │ ┌──────────────────────────┐ │
+                         │ inside Word        │  │ │ cb-live-office extension │ │
+                         │ desktop            │  │ │ (Python UNO component,   │ │
+                         └────────────────────┘  │ │  in-process helper)      │ │
+                                                 │ └────────────┬─────────────┘ │
+                                                 │   in-process UNO, main thread│
+                                                 │ Writer documents             │
+                                                 └──────────────────────────────┘
+```
+
+### 4.1 Components
+
+**Shim (`cb-live-office serve`)**
+- What the agent launches (`claude mcp add cb-live-office -- cb-live-office serve`). The **only MCP server** the agent sees: a thin stdio server using the official `mcp` Python SDK. It fetches the tool list from the daemon and forwards each call; tools themselves are defined in the daemon.
+- On start it connects to the daemon over local IPC; if no daemon is running it starts one (detached) and waits for it.
+- Forwards tool calls with a session id; holds no document state. Exits when the agent exits.
+- On daemon connection, the shim assigns a random UUID for the session and derives its human-facing name from the MCP client's initialization information (`clientInfo.name`, with `Agent` as a fallback). The daemon does not infer an identity from document author or editor profile. Session names need not be unique; the UUID is authoritative.
+
+**Daemon (Python ≥ 3.12)**
+- One per user per machine. Owns all editor connections, so the WSS port is opened once and there is a single connection to the LibreOffice helper.
+- IPC: Unix domain socket in the user's runtime dir (macOS/Linux), named pipe (Windows); only the current user can connect.
+- **Document registry**: assigns each open document a short id when its editor connects (`w1`, `w2` for Word, `lo1`, … for LibreOffice), stable while the document stays open. Titles/paths are shown for humans; a title is accepted as input only if it is unique, else `AMBIGUOUS`.
+- **Session registry**: tracks UUID, human-facing name, shim connection state, and the last action for each agent session. It records only status metadata (tool name, document id, timestamp, and success/conflict result); document content is not stored in the registry. A session is removed on shim disconnect.
+- **Per-document edit queue**: edits to one document are serialized across sessions; reads run in parallel. Conflict rules of §5 apply between agents exactly as between agent and user.
+- Lifecycle: stays up while any shim or editor is connected; exits after an idle timeout (default 10 min). `cb-live-office daemon status|stop` for manual control.
+- Hosts the Word bridge: an HTTPS + WSS server on `localhost` that serves the add-in's static files and accepts its websocket connection.
+- Connects to the LibreOffice helper's socket (§4.1, LibreOffice helper) on start and again lazily whenever a tool needs LibreOffice and no connection is up; a lost connection fails pending calls explicitly and removes that editor's documents from the registry. The daemon never starts or stops LibreOffice.
+- Contains all shared logic: addressing, conflict detection, Markdown ⇄ document conversion, tool definitions. Backends stay thin.
+
+**Office.js add-in (Word)**
+- Task pane add-in, loaded into Word via a sideloaded manifest.
+- **The add-in only runs while its task pane is open.** A document whose pane is closed is simply *not connected*: it doesn't appear in `list_documents`, and tools return `NO_EDITOR_CONNECTED` with a hint to open the pane. The add-in never auto-opens via a setting stored in the document.
+- Written in **TypeScript**, built once into static files that ship inside the Python package and are served by the daemon.
+- On open, connects to `wss://localhost:<port>` with a pairing token, then executes commands it receives (`Word.run(...)` batches) and returns results.
+- Task pane status UI: connection state, **agent cursor** (§5.2), and the **session overview** (F15): connected agent sessions with their last action.
+- Because only current Word is supported (N7), the add-in may require the newest generally available WordApi set and use it freely (track changes, comments, paragraph IDs). The add-in checks `Office.context.requirements.isSetSupported` on load and reports a clear "Word too old" error otherwise.
+
+**LibreOffice helper (in-process extension)**
+- A small Python UNO component shipped as a LibreOffice extension (`cb-live-office.oxt`, built into the Python package). It runs **inside `soffice`** on LibreOffice's own Python and uses in-process UNO (`uno.getComponentContext()`); there is no separate helper process and no UNO network socket (D3, S2).
+- Why in-process: on macOS, LibreOffice's bundled Python binaries carry a parent launch constraint (parent must be `soffice`, signing id `org.libreoffice.script`); started by any other process they are killed with "Launch Constraint Violation" (S2, LO 26.2.0.3). Running inside soffice also avoids the unauthenticated loopback UNO port.
+- Started by a job on `OnStartApp` (`Jobs.xcu`), so a normally launched LibreOffice is ready without command-line flags. It starts one background listener thread and returns immediately.
+- Transport: line-delimited JSON-RPC 2.0 over a Unix domain socket in the user's runtime dir (directory `0700`, socket `0600`); the helper listens, the daemon connects (§4.1, Daemon). The first exchange is a `hello` with helper and protocol version; on a mismatch the daemon reports that `cb-live-office setup` must update the extension. Windows transport (AF_UNIX in LO's Python, else a named pipe, else `127.0.0.1` TCP with a per-start token in a user-only file) is decided in C1/C3.
+- **Threading:** the listener thread never calls UNO directly. Each request is marshalled to soffice's main (VCL) thread through `com.sun.star.awt.AsyncCallback` and the listener waits for the result; no reply within the timeout → `EDITOR_BUSY`. Calls made from the listener thread deadlocked in S2 (`storeToURL`); main-thread dispatch costs about 15–35 ms per call.
+- Thin by design: document discovery (`Desktop.getComponents()`), paragraph reads, search, edits, comments, revisions and undo contexts. Addressing, conflict rules and Markdown live in the daemon (§4.1, Daemon).
+- Shows the agent cursor and current action in LibreOffice's **status bar** via the frame's status indicator (`XStatusIndicator`) — no document change. LibreOffice has no task pane; the session overview is available through `cb-live-office status`.
+- Installed per user by `cb-live-office setup` with `unopkg add` after asking the user (D20). Installing an extension changes the LibreOffice profile's extension list, not author information (F13 untouched). LibreOffice must be restarted once after installation. Without the extension, LibreOffice documents are simply not connected (`NO_EDITOR_CONNECTED` with a setup hint).
+- Supported installs: distro packages and official .deb/.rpm/.dmg/.msi with the Python script provider (Linux: e.g. `libreoffice-script-provider-python`). **Flatpak and Snap are unsupported in v1**; setup detects them and says so.
+
+### 4.2 Backend interface
+
+Both backends implement the same interface (sketch):
+
+```python
+class Backend(Protocol):
+    async def list_documents(self) -> list[DocInfo]: ...
+    async def get_paragraphs(self, doc: str, start: int = 0, end: int | None = None) -> list[Para]: ...
+    async def get_selection(self, doc: str) -> Selection: ...
+    async def replace_range(self, doc: str, target: Target, new: Content) -> EditResult: ...
+    async def insert(self, doc: str, anchor: Target, where: Literal["before","after"], new: Content) -> EditResult: ...
+    async def delete_range(self, doc: str, target: Target) -> EditResult: ...
+    async def set_style(self, doc: str, target: Target, style: str) -> EditResult: ...
+    async def get_track_changes(self, doc: str) -> bool: ...
+    async def list_comments(self, doc: str) -> list[Comment]: ...
+    async def add_comment(self, doc: str, target: Target, text: str, reply_to: str | None = None) -> Comment: ...
+    def capabilities(self) -> set[str]: ...
+```
+
+`Para` = `{index, id?, style, text, hash}`. `text` is the paragraph as the user currently sees it: tracked insertions included, **tracked deletions omitted**; `hash` is computed over that text. Text targets match only this visible text (D35). In LibreOffice, `getString()` and `findAll` include tracked deletions (S2), so the helper walks text portions and drops matches inside deletions.
+
+`Target` is a typed union:
+
+```text
+{type: "text", text: string, occurrence?: integer, within_paragraph?: integer}
+{type: "paragraph", paragraph: integer, expect_hash: string, id?: string}
+{type: "selection"}
+{type: "paragraph_range", start: integer, end: integer, expect_hashes: map[integer, string]}
+```
+
+`occurrence` is 1-based and refers to matches in document order. `within_paragraph` constrains a text target to one paragraph index. A stable paragraph `id` is tried first, but only as a locator: the paragraph it resolves to must still match `expect_hash`. If the id does not resolve, or resolves to a paragraph with a different hash, the server falls back to the paragraph index plus `expect_hash`, and otherwise returns `CONFLICT_CHANGED`. In both editors an id follows the paragraph mark: after Enter at the end of a paragraph, its old id names the new paragraph after it (S3, D36).
+
+## 5. Concurrency and addressing (the hard part)
+
+The user is typing while the agent works, so **character offsets and paragraph indices go stale between the agent's read and its edit.** Rules:
+
+1. **Text-anchored edits (primary).** Edits name the text they change, like Claude's own Edit tool: `replace_text(old="...", new="...")`. The server finds `old` in the live document **at edit time** and interprets it as `{type: "text", text: old, occurrence?: n, within_paragraph?: index}`. If `occurrence` or `within_paragraph` narrows the target, it must yield exactly one match. No match → error `CONFLICT_NOT_FOUND`; several matches → `AMBIGUOUS`. The agent then re-reads.
+2. **Paragraph targets with a version check.** When targeting a paragraph (`{paragraph: 12, expect_hash: "a1b2"}`), the server re-reads it and refuses the edit if the hash changed (`CONFLICT_CHANGED`). Where a stable paragraph ID exists (Office.js `uniqueLocalId`; in Writer, an ID the in-process helper keeps per paragraph object), it locates the paragraph ahead of the index, but the hash check still decides (§4.2, D36).
+3. **Selection targets.** `replace_selection` acts on whatever the user has selected *right now*; the response includes the text that was replaced so the agent can confirm.
+4. **Atomic per call.** Each tool call is one editor transaction, so it is one undo step (N4). Office.js: one `Word.run` in which all reads and checks happen first and **every write (the edit plus its marker comment) is sent in a single final `context.sync()`**. Word groups undo by sync, not by `Word.run` (S1, D33). UNO: one undo action via `XUndoManager.enterUndoContext`/`leaveUndoContext` around the edit and its marker comment (S2: one `undo()` removes text change, marker and all revisions).
+5. **No locking.** We never block the user. Conflicts are detected and reported, never resolved silently.
+6. **Tracking is the user's switch.** Track changes is a document-wide setting in both editors, so the agent never toggles it. An edit with `track=true` (default) on a document where tracking is off fails with `TRACKING_OFF`; the agent asks the user to turn tracking on, or to allow an untracked edit (`track=false`).
+7. **Shared undo stack (known behaviour).** Agent and user share the editor's single undo history: the user's Ctrl+Z may undo the agent's last edit. Each agent edit is one undo step (N4), so this is predictable; no workaround is planned.
+
+### 5.1 Author identity and agent label
+
+**Rule (F13): author information is never touched.** The server does not change the editor's user profile or signed-in identity, document properties (Author, Last modified by, …), or the author field of revisions and comments. Whatever author the editor assigns by itself stays as it is — normally the human user.
+
+**Exception (D37), LibreOffice only:** UNO-inserted comments get no author and no date (S2), unlike comments the user types. On comments the **agent creates** (new comments, replies, `edited` markers), the helper therefore sets `Author`, `Initials` and `DateTimeValue` to the current LibreOffice profile user (read-only from `/org.openoffice.UserProfile/Data`) and the current time, at insertion, inside the same undo step. It never writes these fields on any other comment, never changes the profile, document properties or revision authors, and Word needs no exception because it assigns comment authors itself.
+
+Agent work is made recognisable **in the content only**, identically in Word and LibreOffice (config key `agent_label`, **user-configurable**, default `"Calvin & Hobbes"`; examples below use the default):
+- **Comments** written by the agent start with `[Calvin & Hobbes]`.
+- **Edits** are tracked changes (author = whoever the editor says). By default, the agent adds a short comment `[Calvin & Hobbes] edited` on each edit (config `mark_edits = comment | none`, **default `comment`**), so agent changes stay distinguishable in the review pane. This comment is an editor comment and is not document metadata or author information.
+
+### 5.2 Agent cursor
+
+While an edit is queued or running, the user sees where the agent is working.
+
+**Hard rule:** the agent cursor must not change the document — no content, formatting, content controls, bookmarks, tracked changes, undo entries, "modified" flag, and it never moves the user's own cursor or selection.
+
+| | Shows | How |
+|---|---|---|
+| **Word** | Task pane: "Calvin & Hobbes is editing: *Heading › first words of paragraph…*" with a **Jump to** button (selects the range only when the user clicks) | Office.js, task pane only |
+| **LibreOffice** | Status bar: "Calvin & Hobbes is editing: *Heading › first words…*" | `XStatusIndicator` on the document frame |
+
+Optional in-document visual (e.g. temporary highlight): only if the spike proves an API that meets the hard rule above in that editor; otherwise not done. The cursor clears when the edit finishes or after 5 s idle.
+
+## 6. MCP tools (v1)
+
+All tools take an optional `document` (daemon id like `w1`/`lo1`, or a unique title). If omitted, the server uses the document most recently reported as active by an editor. A document remains in the active-document registry only while its task pane/open editor connection remains active. If the editor reports no active document, tools return `DOCUMENT_NOT_FOUND`. All edit tools take `track` (default `true`; see §5 rule 6).
+
+### Read
+| Tool | Description |
+|---|---|
+| `list_documents` | Open documents across connected editors: id, title, editor, track-changes state |
+| `get_outline` | Headings with level and paragraph index |
+| `read` | Paragraphs `start..end` (or the section under a heading) as Markdown-ish text with paragraph numbers and hashes |
+| `get_selection` | The user's current selection: text, paragraph range, surrounding context |
+| `find` | Search text; returns matches with paragraph index and context |
+
+### Edit
+| Tool | Description |
+|---|---|
+| `replace_text` | `old` → `new`, text-anchored (§5, rule 1) |
+| `replace_selection` | Replace the user's current selection |
+| `insert_paragraphs` | Insert Markdown content before/after an anchor (heading, paragraph, or text) |
+| `delete_paragraphs` | Delete a paragraph range (with hash check) |
+| `set_style` | Apply a named paragraph style |
+
+### Review
+| Tool | Description |
+|---|---|
+| `get_track_changes` | Read whether revision tracking is on (read-only; the agent never toggles it, §5 rule 6) |
+| `list_comments` | Comments with author, anchor text, replies, resolved flag |
+| `add_comment` | New comment on a text anchor, or a reply to an existing comment |
+| `resolve_comment` | Mark a comment resolved |
+| `wait_for_comments` | Block until a new comment that mentions the agent label (e.g. `@Calvin & Hobbes`) appears, or timeout (default 5 min); returns the new comments. Implemented by the daemon polling the editors. |
+
+Accepting/rejecting revisions is deliberately **not** exposed in v1 — that's the human's decision.
+
+### Content format
+Inserted content is a small Markdown subset (decided, D13): paragraphs, `#`–`######` headings → Heading 1–6, `-`/`1.` lists, `**bold**`, `*italic*`. Mapped to the document's own styles so the user's template is respected.
+
+### Errors
+Structured errors: `NO_EDITOR_CONNECTED`, `TRACKING_OFF`, `DOCUMENT_NOT_FOUND`, `CONFLICT_NOT_FOUND`, `CONFLICT_CHANGED`, `AMBIGUOUS`, `UNSUPPORTED` (capability missing in this editor/version), `EDITOR_BUSY` (e.g. modal dialog open).
+
+## 7. Capability matrix (verified in S1–S3 on macOS)
+
+Tested on Word 16.115.2 (WordApi 1.1–1.9) and LibreOffice 26.2.0.3. Evidence: [S1](../spike/s1_word_macos/results/FINDINGS.md), [S2](../spike/s2_writer/README.md), [S3](../spike/s3_evidence/FINDINGS.md). Windows and Linux rows are re-checked in C5/C6.
+
+| Capability | Word (Office.js) | LibreOffice (UNO) |
+|---|---|---|
+| **Tested minimum** | **WordApi 1.6** required (`uniqueLocalId`, `getTrackedChanges`); WordApi 1.7 optional (critique annotations) | **LibreOffice 26.2** |
+| Read text / paragraphs | ✅ | ✅ |
+| Current selection | ✅ | ✅ `getCurrentController().getSelection()` |
+| Replace / insert / delete | ✅ | ✅ |
+| Paragraph styles | ✅ | ✅ `ParaStyleName` |
+| Read track-changes state | ✅ `changeTrackingMode` | ✅ `RecordChanges` property |
+| Edits recorded as revisions | ✅ author and date assigned by Word (S3) | ✅ S2: insert new text after the old, then delete the old (`range.setString(new)` leaves a range that cannot anchor the marker); revisions get the profile author; with tracking on the marker comment is itself recorded as an `Insert` revision |
+| Comments: read/add | ✅ (WordApi 1.4); author and date assigned by Word (S3) | ✅ Annotation text fields. S2: range comments need a cursor selected start→end (search results raise `no SwTextAttr inserted?`); UNO-inserted comments get **no author and no date**, so the helper fills them from the profile for agent comments (D37). S3: `.uno:InsertAnnotation` makes LO fill author and date itself, at the cost of a temporary selection |
+| Comment replies / resolve | ✅ S3: `Comment.reply()` nests under the thread, author assigned by Word; `resolved` writable and revertible, other comments unaffected | ✅ S2 (26.2): reply via `ParentName` = parent `Name` (stored as `loext:parent-name`); resolve via `Resolved` (stored as `loext:resolved`), tested independently. Replies get no author/date either (S3) |
+| Stable paragraph IDs | ⚠️ S3: `uniqueLocalId` (+ `getParagraphByUniqueLocalId`) survives inserts, deletions and moves before the paragraph, and tracked changes; **follows the paragraph mark**, so after Enter at the end of the paragraph its old id names the new paragraph. Undoing a deletion restores the id. Always verify the hash (D36) | ⚠️ S3: no read-only id (`xml:id` would be written into the document). The in-process helper keeps `SwXParagraph` references as ids. They survive the same cases, including Ctrl+Alt+Up/Down moves, and follow the paragraph mark the same way; lost on cut/paste and on undo of a deletion. Always verify the hash (D36) |
+| One undo step per edit | ✅ per `context.sync()`: all writes in one final sync (S1: edit and comment in separate syncs needed two undos) | ✅ `XUndoManager` undo context (S2) |
+| Agent cursor without document change | ✅ S3: task pane DOM only, no Word API call; **Jump to** selects only on click. Selection, content and formatting (normalized OOXML), `saved`, comments, revisions and undo unchanged | ✅ S3: status bar via `frame.createStatusIndicator()`. Selection, view cursor, content and formatting, modified flag, undo/redo, comments and revisions unchanged |
+| In-document cursor visual without document change | ✅ optional: S3 critique annotations (`insertAnnotations`, WordApi 1.7) showed an underline and passed every hard-rule check in one macOS run; re-verify on Windows before relying on it | ❌ no candidate API → omitted |
+
+## 8. Security
+
+- All network listeners bind to `127.0.0.1` only.
+- The add-in ↔ server websocket requires a **pairing token** (D12): the daemon generates a random secret at each start and embeds it in the add-in page it serves from `https://localhost`. No user input; connections without the token (other web pages, other processes) are rejected. The token rotates on every daemon restart; the add-in reloads its page to pick it up.
+- Office add-ins require HTTPS: use a locally trusted dev certificate (e.g. via `mkcert` or Microsoft's `office-addin-dev-certs`). Certificate setup is a one-time install step.
+- LibreOffice does **not** listen on a UNO network socket (no `--accept`, no `ooSetupConnectionURL`). The helper's endpoint is a Unix socket only the current user can open (directory `0700`, socket `0600`); it exposes the same document operations as the daemon, so it gets the same protection as the daemon's IPC. The Windows transport must give equivalent user-only access (C1/C3).
+- Server never writes files and never calls save.
+- Server never modifies author information (F13): no user-profile or identity changes, no document-property writes. Only exception: author/initials/date of comments the agent creates in LibreOffice (D37).
+
+## 9. Installation & setup (target UX)
+
+1. `pipx install cb_live_office_mcp_server` (or `uv tool install cb_live_office_mcp_server`).
+2. `cb-live-office setup` — creates the localhost certificate, detects LibreOffice and its Python script provider, and (after asking) installs or updates the `cb-live-office` LibreOffice extension for the current user with `unopkg`. Certificate trust and Word manifest/sideload actions are platform-specific; when automation is unavailable or fails, setup exits with a clear error and platform-specific manual instructions instead of claiming success.
+3. Register with the agent: `claude mcp add cb-live-office -- cb-live-office serve` (the shim starts the shared daemon on demand).
+4. Word: setup attempts to sideload the add-in (shared-folder catalog on Windows, `wef` folder on macOS) and reports any platform limitation or manual step. No public hosting, no store. Open the task pane in each document to connect.
+5. LibreOffice: restart it once after the extension is installed, then just open documents normally.
+
+## 10. Open questions
+
+None at the moment. Q1–Q11 and the review issues are resolved (see §13; Q11 → D37). Remaining unknowns are technical and are answered by the spike (§11, item 1), including localhost certificate trust on macOS/Windows (admin prompt, Word for Mac accepting it).
+
+## 11. Milestones
+
+1. **Spike (de-risk)** — minimal Office.js add-in + websocket echo; minimal in-process LibreOffice helper. Prove: read paragraphs, `replace_text` with tracking, add comment (verify no author/metadata field changes, F13), in both editors on macOS. Pin the exact minimum Word API set and LibreOffice version (N7). Check which agent-cursor visuals are possible without changing the document (§5.2). Fill in the §7 capability matrix.
+2. **v0.1** — daemon + shim, read + `replace_text` + track changes, both backends, macOS.
+3. **v0.2** — full v1 tool set, comments, styles, Markdown insertion, conflict handling, agent cursor, session overview.
+4. **v0.3** — Windows (Word + LibreOffice) and Linux (LibreOffice), `cb-live-office setup`, packaging.
+5. **Later** — tables/images/footnotes (F10), web versions (D10).
+
+## 12. Testing
+
+- **Unit:** addressing/conflict logic and Markdown mapping against an in-memory fake backend.
+- **Integration (LibreOffice):** run headless `soffice` in CI on Linux/macOS/Windows with a throw-away profile that has the extension installed; drive real documents through the helper socket (the S2 harness, `spike/s2_writer/run_s2.py`, is the starting point).
+- **Integration (Word):** harder to automate; script the add-in against Word desktop on macOS and Windows with a manual checklist per release. Concurrency test: simulated user typing while the agent edits the same paragraph → expect `CONFLICT_*`, never lost text.
+
+## 13. Decision log
+
+| # | Decision | Reason |
+|---|---|---|
+| D1 | Word via Office.js add-in only | One implementation for macOS + Windows; best track-changes/comments API |
+| D2 | LibreOffice via UNO | Cross-platform, live, official |
+| D3 | UNO code runs **inside soffice** as a Python UNO extension that serves JSON-RPC on a user-only socket (revised after S2; was: separate helper process on LO's Python over loopback UNO) | `uno` isn't importable from arbitrary Pythons on macOS/Windows, and on macOS LO's Python may only be launched by soffice (launch constraint). In-process also removes the unauthenticated UNO port |
+| D4 | Text-anchored edits + hash checks, no locks | User keeps typing freely; conflicts are reported, never silently merged |
+| D5 | Agent edits tracked by default; no accept/reject tool | Human stays in control of what's kept |
+| D6 | Shared per-user daemon + thin stdio shim per agent session (Q1) | One owner for the WSS port and the LibreOffice helper connection; edits to a document serialized across agents |
+| D7 | Support current versions and newer only (Q2) | Lets us rely on the newest Word API set and current LibreOffice features; no compatibility layers |
+| D8 | Author information is never modified; agent work is labelled in comment text only (Q5) | User requirement: author of Word/LibreOffice files must not be touched; content labels work the same in both editors |
+| D9 | Linux: LibreOffice only; Word on Linux out of scope | User requirement |
+| D10 | Desktop apps only; no web versions in early stages | User requirement; keeps scope small |
+| D11 | Word add-in is sideloaded only; no public hosting or store (Q3) | Keeps everything local (N3); `cb-live-office setup` attempts platform-specific sideloading |
+| D12 | Pairing via auto token embedded in the locally served add-in page (Q4) | No user friction; still rejects connections without the token |
+| D13 | Content format: Markdown subset (Q7) | Enough for v1; tables etc. come with F10 |
+| D14 | No COM/AppleScript backends, not even later (Q8) | One Word backend to maintain; interface would still allow it |
+| D15 | Agent cursor in v1, shown in task pane / status bar; never changes the document (Q6) | User wants to see where the agent works; hard rule protects the document |
+| D16 | Session overview in status UI only, nothing written into the document (Q9) | Keeps documents clean |
+| D17 | `mark_edits` on by default (Q10) | Makes agent edits visibly distinguishable from human edits; the user can disable comment marking |
+| D18 | Agent never toggles track changes; edit on an untracked document fails with `TRACKING_OFF` | Tracking is document-wide; toggling would track the user's typing and modify the document |
+| D19 | Word document whose task pane is closed = not connected; no auto-open setting in the document | Auto-open would store a setting in the document |
+| D20 | `setup` installs the helper extension into the user's LO profile with `unopkg` (with confirmation); no UNO socket, no `start-libreoffice` launcher (revised after S2) | A normally started LibreOffice loads the helper via its `OnStartApp` job; not author data |
+| D21 | Comments reach the agent by pull + `wait_for_comments` | MCP has no reliable push to the agent |
+| D22 | Shared undo stack accepted and documented | No API to separate stacks; one step per agent edit keeps it predictable |
+| D23 | Daemon-assigned document ids (`w1`, `lo1`) | Unsaved and same-named documents need unambiguous ids |
+| D24 | Flatpak/Snap LibreOffice unsupported in v1 | Sandbox blocks the helper; keeps scope small |
+| D25 | Word add-in in TypeScript, shipped as static files in the Python package | Typed Office.js API; single install |
+| D26 | Agent label user-configurable, default "Calvin & Hobbes" | User choice |
+| D27 | Name: Chriesibaum's live office MCP server (`cb_live_office_mcp_server`); license Apache-2.0 | User choice |
+| D28 | Each shim gets a random UUID and derives its human-facing name from MCP `clientInfo.name` | Provides stable session identity without relying on document authors or editor profiles |
+| D29 | `document` defaults to the most recently active connected document | Gives predictable behavior without requiring document IDs for common single-document use |
+| D30 | Typed text, paragraph, selection, and paragraph-range targets | Makes anchoring and hash checks explicit and implementation-independent |
+| D31 | Comment reply/resolve tools remain in v1 and return `UNSUPPORTED` when unavailable | Preserves a consistent API while allowing verified backend capabilities to differ |
+| D32 | Setup fails clearly on certificate or sideload automation failures | Avoids false success and gives platform-specific manual recovery steps |
+| D33 | Word edit tools send all writes (edit + marker comment) in one final `context.sync()` | S1 (Word 16.115, macOS): undo groups per sync, not per `Word.run`; separate syncs needed two undos |
+| D34 | The LibreOffice helper runs every UNO call on soffice's main thread via `AsyncCallback`; timeout → `EDITOR_BUSY` | S2: calls from the listener thread can deadlock (`storeToURL`); cost ~15–35 ms per call, within N5 |
+| D35 | Reads, hashes and text matching use the visible text: tracked deletions omitted, tracked insertions included | Matches what the user sees; S2 showed LO's `getString()`/`findAll` include deleted text, which would make agents match or rewrite text the user already deleted |
+| D36 | A stable paragraph id only locates a paragraph; `expect_hash` still decides, with fallback to index + hash, otherwise `CONFLICT_CHANGED` | S3: in both editors the id follows the paragraph mark, so after Enter at the end of a paragraph its old id names the new paragraph and resolves without error |
+| D37 | (Q11) For comments the agent creates in LibreOffice, the helper sets Author, Initials and Date to the current profile user and time; nothing else author-related is written | UNO leaves them empty (S2), so agent comments would show no author; copying the profile values matches a comment the user typed. Chosen over the `.uno:InsertAnnotation` dispatch, which would briefly move the user's selection |

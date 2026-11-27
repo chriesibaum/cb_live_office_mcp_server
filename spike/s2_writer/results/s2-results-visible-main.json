@@ -1,0 +1,384 @@
+{
+  "date": "2026-11-27T14:40:27",
+  "mode": "visible-main",
+  "macos": "27.2.1",
+  "checks": [
+    {
+      "check": "LibreOffice build",
+      "ok": null,
+      "detail": "LibreOffice 26.2.0.3 · Python 3.12.12 · RPC thread MainThread"
+    },
+    {
+      "check": "document discovered over UNO (not opened by helper)",
+      "ok": true,
+      "detail": "title='Untitled 1'"
+    },
+    {
+      "check": "document is unsaved (no URL)",
+      "ok": true,
+      "detail": "url=''"
+    },
+    {
+      "check": "tracking state read (fixture has it on)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "profile user",
+      "ok": null,
+      "detail": "S2 Tester"
+    },
+    {
+      "check": "read paragraphs",
+      "ok": true,
+      "detail": "5 paragraphs, 2.8 ms"
+    },
+    {
+      "check": "read single paragraph interval",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "read sees unsaved typing",
+      "ok": true,
+      "detail": "'Last paragraph for undo checks. (typed)'"
+    },
+    {
+      "check": "Annotation properties",
+      "ok": null,
+      "detail": "AnchorType, AnchorTypes, Author, Content, Date, DateTimeValue, Initials, IsFieldDisplayed, IsFieldUsed, Name, ParaId, ParaIdParent, ParentName, Resolved, TextRange, TextWrap, Title"
+    },
+    {
+      "check": "missing text -> CONFLICT_NOT_FOUND",
+      "ok": true,
+      "detail": "CONFLICT_NOT_FOUND"
+    },
+    {
+      "check": "duplicate text -> AMBIGUOUS",
+      "ok": true,
+      "detail": "AMBIGUOUS"
+    },
+    {
+      "check": "track=true with tracking off -> TRACKING_OFF",
+      "ok": true,
+      "detail": "TRACKING_OFF"
+    },
+    {
+      "check": "failed edits add no undo entries",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "tracked replace_text succeeded",
+      "ok": true,
+      "detail": "28.8 ms"
+    },
+    {
+      "check": "marker anchored on new text",
+      "ok": true,
+      "detail": "'sleepy cat'"
+    },
+    {
+      "check": "marker text",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "marker author (helper never sets it)",
+      "ok": null,
+      "detail": "''"
+    },
+    {
+      "check": "replacement recorded as revisions",
+      "ok": true,
+      "detail": "[{\"type\": \"Delete\", \"author\": \"S2 Tester\", \"comment\": \"\", \"text\": null}, {\"type\": \"Insert\", \"author\": \"S2 Tester\", \"comment\": \"\", \"text\": null}, {\"type\": \"Insert\", \"author\": \"S2 Tester\", \"comment\": \"Comment added\", \"text\": null}, {\"type\": \"Insert\", \"author\": \"S2 Tester\", \"comment\": \"\", \"text\": null}]"
+    },
+    {
+      "check": "revision author = profile user (not agent)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "raw paragraph text with tracked deletion",
+      "ok": null,
+      "detail": "'The quick brown fox jumps over the lazy dogsleepy cat.'"
+    },
+    {
+      "check": "visible text excludes tracked deletion",
+      "ok": true,
+      "detail": "'The quick brown fox jumps over the sleepy cat.'"
+    },
+    {
+      "check": "replace+marker is exactly one undo step",
+      "ok": true,
+      "detail": "top='Calvin & Hobbes: replace text'"
+    },
+    {
+      "check": "one undo restores text",
+      "ok": true,
+      "detail": "'The quick brown fox jumps over the lazy dog.'"
+    },
+    {
+      "check": "one undo removes marker",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "one undo removes revisions",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "custom label marker",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "mark_edits=none adds no comment",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "track=false edit leaves tracking off and records no revision",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "add_comment anchored",
+      "ok": true,
+      "detail": "'conversation channel'"
+    },
+    {
+      "check": "comment text carries label",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "comment author (helper never sets it)",
+      "ok": null,
+      "detail": "''"
+    },
+    {
+      "check": "comment date",
+      "ok": null,
+      "detail": "'0000-00-00T00:00:00'"
+    },
+    {
+      "check": "comment has a name for addressing",
+      "ok": true,
+      "detail": "'__Annotation__72_914395891'"
+    },
+    {
+      "check": "reply created",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "reply ParentName points at parent",
+      "ok": true,
+      "detail": "parent_name='__Annotation__72_914395891'"
+    },
+    {
+      "check": "list_comments shows thread relation",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "resolve_comment sets Resolved",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "resolution does not affect other comments",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "resolution can be reverted",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "export of copy leaves document unsaved/modified state",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "copy stores reply parent",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "copy stores resolved flag",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "stored annotation tags",
+      "ok": null,
+      "detail": "<office:annotation office:name=\"__Annotation__83_914395891\" loext:resolved=\"true\"> | <office:annotation-end office:name=\"__Annotation__83_914395891\"/> | <office:annotation office:name=\"__Annotation__72_914395891\" loext:resolved=\"false\"> | <office:annotation-end office:name=\"__Annotation__72_914395891\"/> | <office:annotation loext:parent-name=\"__Annotation__72_914395891\" loext:resolved=\"false\">"
+    },
+    {
+      "check": "modified flag after agent edits",
+      "ok": null,
+      "detail": "True"
+    },
+    {
+      "check": "document still unsaved at end",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "observations": {
+    "hello": {
+      "libreoffice": "LibreOffice 26.2.0.3",
+      "python": "3.12.12",
+      "pid": 14560,
+      "thread": "MainThread"
+    },
+    "document": {
+      "id": "1",
+      "title": "Untitled 1",
+      "url": "",
+      "modified": false,
+      "track_changes": true
+    },
+    "paragraphs_before": [
+      {
+        "index": 0,
+        "style": "Heading 1",
+        "text": "S2 spike fixture",
+        "hash": "d6c41991",
+        "visible_text": "S2 spike fixture"
+      },
+      {
+        "index": 1,
+        "style": "Standard",
+        "text": "The quick brown fox jumps over the lazy dog.",
+        "hash": "408d9438",
+        "visible_text": "The quick brown fox jumps over the lazy dog."
+      },
+      {
+        "index": 2,
+        "style": "Standard",
+        "text": "Comments are a conversation channel between the user and the agent.",
+        "hash": "57a2b2ff",
+        "visible_text": "Comments are a conversation channel between the user and the agent."
+      },
+      {
+        "index": 3,
+        "style": "Standard",
+        "text": "Duplicate phrase here. Duplicate phrase here.",
+        "hash": "018eb8b2",
+        "visible_text": "Duplicate phrase here. Duplicate phrase here."
+      },
+      {
+        "index": 4,
+        "style": "Standard",
+        "text": "Last paragraph for undo checks.",
+        "hash": "ade9b370",
+        "visible_text": "Last paragraph for undo checks."
+      }
+    ],
+    "annotation_properties": [
+      "AnchorType",
+      "AnchorTypes",
+      "Author",
+      "Content",
+      "Date",
+      "DateTimeValue",
+      "Initials",
+      "IsFieldDisplayed",
+      "IsFieldUsed",
+      "Name",
+      "ParaId",
+      "ParaIdParent",
+      "ParentName",
+      "Resolved",
+      "TextRange",
+      "TextWrap",
+      "Title"
+    ],
+    "replace": {
+      "paragraph": 1,
+      "anchor_text": "sleepy cat",
+      "marker": {
+        "name": "__Annotation__27_914395891",
+        "author": "",
+        "initials": "",
+        "content": "[Calvin & Hobbes] edited",
+        "anchor_text": "sleepy cat",
+        "parent_name": "",
+        "resolved": false,
+        "date": "0000-00-00T00:00:00"
+      }
+    },
+    "redlines_after_replace": [
+      {
+        "type": "Delete",
+        "author": "S2 Tester",
+        "comment": "",
+        "text": null
+      },
+      {
+        "type": "Insert",
+        "author": "S2 Tester",
+        "comment": "",
+        "text": null
+      },
+      {
+        "type": "Insert",
+        "author": "S2 Tester",
+        "comment": "Comment added",
+        "text": null
+      },
+      {
+        "type": "Insert",
+        "author": "S2 Tester",
+        "comment": "",
+        "text": null
+      }
+    ],
+    "paragraph_after_replace": {
+      "index": 1,
+      "style": "Standard",
+      "text": "The quick brown fox jumps over the lazy dogsleepy cat.",
+      "hash": "65f548ab",
+      "visible_text": "The quick brown fox jumps over the sleepy cat."
+    },
+    "comment": {
+      "name": "__Annotation__72_914395891",
+      "author": "",
+      "initials": "",
+      "content": "[Calvin & Hobbes] Is this clear?",
+      "anchor_text": "conversation channel",
+      "parent_name": "",
+      "resolved": false,
+      "date": "0000-00-00T00:00:00"
+    },
+    "reply": {
+      "name": "",
+      "author": "",
+      "initials": "",
+      "content": "[Calvin & Hobbes] Yes, reply.",
+      "anchor_text": "",
+      "parent_name": "__Annotation__72_914395891",
+      "resolved": false,
+      "date": "0000-00-00T00:00:00"
+    },
+    "stored_annotations": [
+      "<office:annotation office:name=\"__Annotation__83_914395891\" loext:resolved=\"true\">",
+      "<office:annotation-end office:name=\"__Annotation__83_914395891\"/>",
+      "<office:annotation office:name=\"__Annotation__72_914395891\" loext:resolved=\"false\">",
+      "<office:annotation-end office:name=\"__Annotation__72_914395891\"/>",
+      "<office:annotation loext:parent-name=\"__Annotation__72_914395891\" loext:resolved=\"false\">"
+    ],
+    "final_document": {
+      "id": "1",
+      "title": "Untitled 1",
+      "url": "",
+      "modified": true,
+      "track_changes": true
+    }
+  }
+}
