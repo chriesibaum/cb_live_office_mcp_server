@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Passive registration: unopkg need not load Python to install the helper
+     (on macOS it cannot, because LibreOffice's Python may only run inside soffice). -->
+<components xmlns="http://openoffice.org/2010/uno-components">
+  <component loader="com.sun.star.loader.Python" uri="./cb_live_office_helper.py">
+    <implementation name="com.chriesibaum.cblo.HelperJob">
+      <service name="com.chriesibaum.cblo.HelperJob"/>
+      <service name="com.sun.star.task.Job"/>
+    </implementation>
+  </component>
+</components>

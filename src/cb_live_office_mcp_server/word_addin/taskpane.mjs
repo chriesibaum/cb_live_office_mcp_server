@@ -1,0 +1,91 @@
+/* Task pane entry point: status UI plus the connection to the daemon.
+ *
+ * One pane = one connected document. Closing the pane closes the websocket,
+ * and the daemon unregisters the document (D19). The pane stores nothing in
+ * the document: no settings, no auto-open flag, no custom properties.
+ */
+import { dispatch, paneInfo } from "./commands.mjs";
+import { PaneConnection } from "./connection.mjs";
+const $ = (id) => document.getElementById(id);
+function log(message) {
+    const line = `${new Date().toISOString().slice(11, 19)} ${message}\n`;
+    $("log").textContent = (line + ($("log").textContent || "")).slice(0, 20000);
+}
+const STATE_TEXT = {
+    connecting: "connecting…",
+    connected: "connected",
+    retrying: "daemon not reachable, retrying…",
+    reloading: "daemon restarted, reloading…",
+    rejected: "not connected",
+};
+function setState(state, detail) {
+    const el = $("state");
+    el.textContent = detail ? `${STATE_TEXT[state]}: ${detail}` : STATE_TEXT[state];
+    el.className = state === "connected" ? "ok" : state === "rejected" ? "bad" : "wait";
+    log(el.textContent);
+}
+function debounce(fn, ms) {
+    let timer;
+    return () => {
+        clearTimeout(timer);
+        timer = setTimeout(fn, ms);
+    };
+}
+async function documentState(env) {
+    const reply = await dispatch(env, "doc_info", {});
+    if ("error" in reply)
+        throw new Error(reply.error.message);
+    const { title, track_changes } = reply.result;
+    $("title").textContent = title;
+    return { title, track_changes };
+}
+function start() {
+    const env = { Word, Office };
+    const info = paneInfo(Office);
+    $("api").textContent = `Word ${info.version || "?"} · WordApi ${info.api[info.api.length - 1] || "none"}`;
+    if (!info.supported) {
+        // Still connect: the daemon then tells agents why Word is not available.
+        $("version-error").textContent =
+            `This version of Word is too old for cb-live-office: it needs ${info.required}. ` +
+                `Update Word (Microsoft 365, current channel) and reopen this pane.`;
+        $("version-error").hidden = false;
+    }
+    const cfg = window.CBLO_CONFIG;
+    const conn = new PaneConnection({
+        wssUrl: cfg.wssUrl,
+        checkUrl: cfg.checkUrl,
+        token: cfg.token,
+        key: crypto.randomUUID(),
+        WebSocket: WebSocket,
+        fetch: (url, init) => fetch(url, init),
+        reload: () => location.reload(),
+        setTimeout: (fn, ms) => setTimeout(fn, ms),
+        hello: async () => ({ info, document: await documentState(env) }),
+        handle: async (method, params) => {
+            const reply = await dispatch(env, method, params);
+            if ("error" in reply)
+                log(`✗ ${method}: ${reply.error.code} ${reply.error.message}`);
+            return reply;
+        },
+        onState: setState,
+        log,
+    });
+    conn.start();
+    // A selection change means the user is working in this document: tell the
+    // daemon it is the active one (default target when `document` is omitted).
+    const activated = debounce(() => conn.notify("activated"), 250);
+    Office.context.document.addHandlerAsync(Office.EventType.DocumentSelectionChanged, activated);
+    window.addEventListener("pagehide", () => conn.stop());
+}
+Office.onReady((ready) => {
+    if (ready.host !== Office.HostType.Word) {
+        setState("rejected", "this add-in runs in Word only");
+        return;
+    }
+    try {
+        start();
+    }
+    catch (e) {
+        setState("rejected", e.message);
+    }
+});

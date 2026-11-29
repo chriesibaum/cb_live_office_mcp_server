@@ -1,0 +1,15 @@
+{
+  "name": "cb-live-office-word-addin",
+  "private": true,
+  "description": "Word task pane for cb-live-office. Built into src/cb_live_office_mcp_server/word_addin/ (spec D25).",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test test/"
+  },
+  "devDependencies": {
+    "@types/office-js": "1.0.618",
+    "typescript": "7.0.2"
+  }
+}
