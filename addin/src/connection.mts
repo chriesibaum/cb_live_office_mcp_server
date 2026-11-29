@@ -42,6 +42,7 @@ export interface ConnectionDeps {
   hello: () => Promise<Hello>;
   handle: (method: string, params: unknown) => Promise<Reply>;
   onState: (state: PaneState, detail?: string) => void;
+  onSessions?: (seq: unknown, sessions: unknown) => void; // B11 session overview
   log?: (message: string) => void;
 }
 
@@ -112,7 +113,10 @@ export class PaneConnection {
   }
 
   private async onMessage(ws: SocketLike, raw: unknown): Promise<void> {
-    let msg: { type?: string; id?: unknown; method?: string; params?: unknown; reason?: string; message?: string };
+    let msg: {
+      type?: string; id?: unknown; method?: string; params?: unknown; reason?: string; message?: string;
+      seq?: unknown; sessions?: unknown;
+    };
     try {
       msg = JSON.parse(String(raw));
     } catch {
@@ -129,6 +133,9 @@ export class PaneConnection {
         this.stopped = true;
         this.deps.onState("rejected", msg.message || msg.reason || "rejected by the daemon");
         ws.close(1000, "rejected");
+        return;
+      case "sessions":
+        if (this.welcomed) this.deps.onSessions?.(msg.seq, msg.sessions);
         return;
       case "call": {
         const reply = await this.deps.handle(String(msg.method), msg.params);

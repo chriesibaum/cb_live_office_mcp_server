@@ -29,10 +29,19 @@ function fakeWord({ paragraphs = [], mode = "TrackAll", title = "", failSync = n
     properties: { title, load() {} },
     body: {
       paragraphs: {
-        items: paragraphs.map(([text, style, uniqueLocalId]) => ({ text, style, uniqueLocalId })),
+        items: paragraphs.map(([text, style, uniqueLocalId]) => ({
+          text, style, styleBuiltIn: style.replace(" ", ""), uniqueLocalId,
+          getRange() { return { expandToOrNullObject: () => ({ text: "", isNullObject: false, load() {} }) }; },
+        })),
         load() {},
       },
       getTrackedChanges() { return { items: [], load() {} }; },
+      getComments() { return { items: [], load() {} }; },
+    },
+    getSelection() {
+      // A cursor at the start of the first paragraph.
+      const items = paragraphs.length ? [{ uniqueLocalId: paragraphs[0][2] }] : [];
+      return { paragraphs: { items, load() {} }, getRange: () => ({}) };
     },
     load() {},
   }, {
@@ -95,15 +104,15 @@ test("get_track_changes never toggles the switch", async () => {
   assert.deepEqual(Word.state.writes, []);
 });
 
-test("get_paragraphs returns text, style and uniqueLocalId for an interval", async () => {
+test("get_paragraphs returns text, style, level and uniqueLocalId for an interval", async () => {
   const Word = fakeWord({ paragraphs: [["Title", "Heading 1", "A"], ["One", "Normal", "B"], ["Two", "Normal", ""]] });
   const env = { Word, Office: fakeOffice() };
   assert.deepEqual(await commands.get_paragraphs(env, {}), {
     count: 3,
     paragraphs: [
-      { index: 0, text: "Title", style: "Heading 1", id: "A" },
-      { index: 1, text: "One", style: "Normal", id: "B" },
-      { index: 2, text: "Two", style: "Normal", id: null },
+      { index: 0, text: "Title", style: "Heading 1", level: 1, id: "A" },
+      { index: 1, text: "One", style: "Normal", level: 0, id: "B" },
+      { index: 2, text: "Two", style: "Normal", level: 0, id: null },
     ],
   });
   const part = await commands.get_paragraphs(env, { start: 1, end: 2 });
@@ -127,10 +136,11 @@ test("bad parameters are BAD_REQUEST, Office errors PANE_ERROR, unknown methods 
 });
 
 test("no read command touches document settings", async () => {
-  // replace_text has its own settings check in replace.test.mjs.
+  // The writing commands have their own settings checks (replace, selection, insert, paragraphs, comments and replies tests); the cursor commands theirs (cursor.test.mjs).
   const env = { Word: fakeWord({ paragraphs: [["x", "Normal", "A"]] }), Office: fakeOffice() };
-  for (const name of Object.keys(commands).filter((n) => n !== "replace_text")) {
-    const reply = await dispatch(env, name, {});
+  const params = { check_target: { target: { type: "paragraph", paragraph: 0, expect_hash: "00000000" } } };
+  for (const name of Object.keys(commands).filter((n) => !n.startsWith("replace_") && !["insert_paragraphs", "delete_paragraphs", "set_style", "add_comment", "resolve_comment", "cursor_show", "cursor_clear"].includes(n))) {
+    const reply = await dispatch(env, name, params[name] || {});
     assert.ok("result" in reply, `${name}: ${JSON.stringify(reply)}`);
   }
 });

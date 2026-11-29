@@ -7,7 +7,8 @@ parse from it with `parse_target()`.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping
+import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
@@ -72,6 +73,72 @@ WORD_CAPABILITIES: frozenset[Capability] = _CORE | {Capability.CURSOR_IN_DOCUMEN
 WRITER_CAPABILITIES: frozenset[Capability] = _CORE
 
 
+_HEADING_STYLE = re.compile(r"^Heading ([1-9])$")
+MAX_LEVEL = 9  # Word and Writer both have outline levels 1-9
+
+
+def style_level(style: str) -> int:
+    """1-9 for a built-in `Heading N` style name (English/programmatic), else 0."""
+    m = _HEADING_STYLE.match(style)
+    return int(m.group(1)) if m else 0
+
+
+def check_level(value: Any) -> int:
+    """An editor's outline level: 1-9 for a heading, anything else is body text (0)."""
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_LEVEL:
+        return 0
+    return value
+
+
+LIST_KINDS = ("bullet", "number")
+
+
+@dataclass(frozen=True, slots=True)
+class ListInfo:
+    """A paragraph's list membership: bullet or numbered, nesting level 1-9 (B4)."""
+
+    kind: str
+    level: int = 1
+
+    def __post_init__(self) -> None:
+        if self.kind not in LIST_KINDS:
+            raise ValueError(f"list kind must be one of {LIST_KINDS}")
+        if isinstance(self.level, bool) or not isinstance(self.level, int) or not 1 <= self.level <= MAX_LEVEL:
+            raise ValueError(f"list level must be 1..{MAX_LEVEL}")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"kind": self.kind, "level": self.level}
+
+
+@dataclass(frozen=True, slots=True)
+class Run:
+    """A stretch of paragraph text with one inline format (B4)."""
+
+    text: str
+    bold: bool = False
+    italic: bool = False
+
+    @property
+    def plain(self) -> bool:
+        return not (self.bold or self.italic)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"text": self.text, "bold": self.bold, "italic": self.italic}
+
+
+def normalize_runs(runs: Iterable[Run]) -> tuple[Run, ...]:
+    """Merge neighbours with the same format, drop empty runs; all plain -> ()."""
+    out: list[Run] = []
+    for r in runs:
+        if not r.text:
+            continue
+        if out and (out[-1].bold, out[-1].italic) == (r.bold, r.italic):
+            out[-1] = Run(out[-1].text + r.text, r.bold, r.italic)
+        else:
+            out.append(r)
+    return () if all(r.plain for r in out) else tuple(out)
+
+
 @dataclass(frozen=True, slots=True)
 class Para:
     index: int
@@ -79,20 +146,45 @@ class Para:
     hash: str
     style: str = ""
     id: str | None = None
+    level: int = 0  # outline level: 1-9 = heading, 0 = body text
+    list: ListInfo | None = None
+    runs: tuple[Run, ...] = ()  # inline formats; () = all plain. Joined they equal `text`.
 
     @classmethod
-    def make(cls, index: int, text: str, style: str = "", id: str | None = None) -> Para:
-        return cls(index=index, text=text, hash=paragraph_hash(text), style=style, id=id)
+    def make(
+        cls,
+        index: int,
+        text: str,
+        style: str = "",
+        id: str | None = None,
+        level: int | None = None,
+        *,
+        list: ListInfo | None = None,
+        runs: Iterable[Run] = (),
+    ) -> Para:
+        """`level` None = derive it from a `Heading N` style name (the fake, old answers)."""
+        lvl = style_level(style) if level is None else check_level(level)
+        runs = normalize_runs(runs)
+        if runs and "".join(r.text for r in runs) != text:
+            raise ValueError("runs do not add up to the paragraph text")
+        return cls(
+            index=index, text=text, hash=paragraph_hash(text), style=style, id=id, level=lvl, list=list, runs=runs
+        )
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
             "index": self.index,
             "style": self.style,
+            "level": self.level,
             "text": self.text,
             "hash": self.hash,
         }
         if self.id is not None:
             out["id"] = self.id
+        if self.list is not None:
+            out["list"] = self.list.to_dict()
+        if self.runs:
+            out["runs"] = [r.to_dict() for r in self.runs]
         return out
 
 
@@ -124,15 +216,30 @@ class DocInfo:
 
 @dataclass(frozen=True, slots=True)
 class Selection:
+    """The user's selection in visible text (D35), read in one editor call.
+
+    Offsets index the paragraph's visible text (Python str positions). A
+    selection over several paragraphs joins them with "\n" in `text`.
+    `paragraphs` are start_paragraph..end_paragraph as read in the same call.
+    """
+
     text: str
     start_paragraph: int
     end_paragraph: int  # inclusive
+    start_offset: int = 0
+    end_offset: int = 0
+    paragraphs: tuple[Para, ...] = ()
+
+    @property
+    def collapsed(self) -> bool:
+        return self.start_paragraph == self.end_paragraph and self.start_offset == self.end_offset
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "text": self.text,
-            "start_paragraph": self.start_paragraph,
-            "end_paragraph": self.end_paragraph,
+            "collapsed": self.collapsed,
+            "start": {"paragraph": self.start_paragraph, "offset": self.start_offset},
+            "end": {"paragraph": self.end_paragraph, "offset": self.end_offset},
         }
 
 
@@ -331,6 +438,8 @@ class EditResult:
     paragraphs: tuple[Para, ...]  # affected paragraphs after the edit
     tracked: bool  # recorded as a revision
     marker_comment_id: str | None = None  # `[label] edited` comment (A10)
+    old_styles: tuple[str, ...] = ()  # set_style: each target paragraph's style before (B6)
+    deleted: int = 0  # delete_paragraphs: paragraphs deleted (B6)
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -341,11 +450,22 @@ class EditResult:
         }
         if self.marker_comment_id is not None:
             out["marker_comment_id"] = self.marker_comment_id
+        if self.old_styles:
+            out["old_styles"] = list(self.old_styles)
+        if self.deleted:
+            out["deleted"] = self.deleted
         return out
 
 
 @dataclass(frozen=True, slots=True)
 class Comment:
+    """A comment as the editor shows it (B7). Replies are flat, in thread order.
+
+    `author` is whatever the editor assigned (F13); `paragraph` is the body
+    paragraph its anchor starts in (None outside the body); `date` is the
+    editor's timestamp as ISO 8601, if it has one.
+    """
+
     id: str
     author: str
     text: str
@@ -353,6 +473,8 @@ class Comment:
     resolved: bool = False
     parent_id: str | None = None
     replies: tuple[Comment, ...] = ()
+    paragraph: int | None = None
+    date: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -365,4 +487,16 @@ class Comment:
         }
         if self.parent_id is not None:
             out["parent_id"] = self.parent_id
+        if self.paragraph is not None:
+            out["paragraph"] = self.paragraph
+        if self.date is not None:
+            out["date"] = self.date
         return out
+
+
+def agent_comment_text(label: str, text: str) -> str:
+    """The agent's comment text, starting with `[label]` (spec §5.1, F11)."""
+    tag = f"[{label}]"
+    if text.startswith(tag):
+        return text
+    return f"{tag} {text}"

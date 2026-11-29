@@ -64,6 +64,8 @@ class Enum:
 class Paragraph:
     def __init__(self, portions, style="Standard"):
         self.portions, self.ParaStyleName = portions, style
+        # LibreOffice's built-in heading styles carry their outline level; body text is 0.
+        self.OutlineLevel = int(style[-1]) if style.startswith("Heading ") else 0
 
     def supportsService(self, name):
         return name == "com.sun.star.text.Paragraph"
@@ -636,14 +638,12 @@ async def test_document_events_update_the_registry_without_refresh(helper, offic
 
 async def test_features_not_built_yet_are_unsupported(backend):
     assert backend.capabilities() == {
-        Capability.READ, Capability.REPLACE, Capability.TRACK_CHANGES, Capability.SINGLE_UNDO
+        Capability.READ, Capability.SELECTION, Capability.REPLACE, Capability.INSERT, Capability.DELETE,
+        Capability.STYLES, Capability.TRACK_CHANGES, Capability.PARAGRAPH_IDS, Capability.SINGLE_UNDO,
+        Capability.COMMENTS, Capability.COMMENT_REPLIES, Capability.COMMENT_RESOLVE, Capability.CURSOR_STATUS,
     }
     target = ParagraphTarget(0, "abcd")
-    for coro in (backend.get_selection("1"), backend.replace_range("1", target, "x"),
-                 backend.insert("1", target, "after", "x"), backend.delete_range("1", target),
-                 backend.set_style("1", target, "Heading 1"), backend.list_comments("1"),
-                 backend.add_comment("1", target, "hi")):
-        assert (await office_error(coro)).code is ErrorCode.UNSUPPORTED
+    assert (await office_error(backend.replace_range("1", target, "x"))).code is ErrorCode.UNSUPPORTED
 
 
 def test_default_backends_include_writer_unless_disabled(paths, monkeypatch):

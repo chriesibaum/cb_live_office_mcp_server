@@ -31,11 +31,13 @@ def check_tracking(document: str, track: bool, tracking_on: bool) -> None:
         )
 
 
-def check_paragraph(paras: Sequence[Para], target: ParagraphTarget) -> int:
-    """Return the index of the paragraph `target` still refers to.
+def locate_paragraph(paras: Sequence[Para], target: ParagraphTarget) -> int | None:
+    """The index `target` still refers to, or None (D36).
 
     A stable id is only a locator: it wins only if that paragraph still has
-    the expected hash. Otherwise fall back to index + hash, else conflict.
+    the expected hash. Otherwise index + hash decides. After Enter at the end
+    of the target, its id names the new paragraph, whose hash differs, so the
+    index finds the original.
     """
     if target.id is not None:
         for p in paras:
@@ -43,34 +45,63 @@ def check_paragraph(paras: Sequence[Para], target: ParagraphTarget) -> int:
                 return p.index
     if 0 <= target.paragraph < len(paras) and paras[target.paragraph].hash == target.expect_hash:
         return target.paragraph
-    current = paras[target.paragraph].hash if 0 <= target.paragraph < len(paras) else None
-    raise OfficeError(
+    return None
+
+
+def paragraph_changed(target: ParagraphTarget, current_hash: str | None) -> OfficeError:
+    return OfficeError(
         ErrorCode.CONFLICT_CHANGED,
         f"paragraph {target.paragraph} changed since it was read",
         hint=_REREAD,
         details={
             "paragraph": target.paragraph,
             "expect_hash": target.expect_hash,
-            "current_hash": current,
+            "current_hash": current_hash,
         },
+    )
+
+
+def check_paragraph(paras: Sequence[Para], target: ParagraphTarget) -> int:
+    """Return the index of the paragraph `target` still refers to, else CONFLICT_CHANGED."""
+    index = locate_paragraph(paras, target)
+    if index is not None:
+        return index
+    current = paras[target.paragraph].hash if 0 <= target.paragraph < len(paras) else None
+    raise paragraph_changed(target, current)
+
+
+def changed_in_range(paras: Sequence[Para], target: ParagraphRangeTarget) -> list[int]:
+    """Indices in the range whose hash differs from the expected one (or that no longer exist)."""
+    return [
+        i
+        for i in range(target.start, target.end + 1)
+        if i >= len(paras) or paras[i].hash != target.expect_hashes.get(i)
+    ]
+
+
+def range_changed(changed: Sequence[int]) -> OfficeError:
+    return OfficeError(
+        ErrorCode.CONFLICT_CHANGED,
+        f"paragraphs {list(changed)} changed since they were read",
+        hint="Re-read the range and retry with current hashes.",
+        details={"changed": list(changed)},
     )
 
 
 def check_paragraph_range(paras: Sequence[Para], target: ParagraphRangeTarget) -> range:
     """Validate every hash in the range; one mismatch rejects the whole range."""
-    changed = [
-        i
-        for i in range(target.start, target.end + 1)
-        if i >= len(paras) or paras[i].hash != target.expect_hashes.get(i)
-    ]
+    changed = changed_in_range(paras, target)
     if changed:
-        raise OfficeError(
-            ErrorCode.CONFLICT_CHANGED,
-            f"paragraphs {changed} changed since they were read",
-            hint="Re-read the range and retry with current hashes.",
-            details={"changed": changed},
-        )
+        raise range_changed(changed)
     return range(target.start, target.end + 1)
+
+
+def check_target(paras: Sequence[Para], target: ParagraphTarget | ParagraphRangeTarget) -> range:
+    """Paragraph or range target -> the paragraphs it names now, else CONFLICT_CHANGED."""
+    if isinstance(target, ParagraphTarget):
+        index = check_paragraph(paras, target)
+        return range(index, index + 1)
+    return check_paragraph_range(paras, target)
 
 
 @dataclass(frozen=True, slots=True)

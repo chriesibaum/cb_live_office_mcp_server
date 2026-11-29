@@ -8,6 +8,7 @@ from cb_live_office_mcp_server.fake import FakeBackend
 from cb_live_office_mcp_server.model import (
     Capability,
     Editor,
+    ParagraphRangeTarget,
     ParagraphTarget,
     SelectionTarget,
     paragraph_hash,
@@ -139,11 +140,9 @@ async def test_unknown_document(fake):
 
 async def test_missing_features_are_unsupported(fake):
     for call in (
-        fake.replace_range("lo1", SelectionTarget(), "x"),
-        fake.list_comments("lo1"),
+        fake.replace_range("lo1", ParagraphRangeTarget(0, 0, {0: "x"}), "x"),
         fake.insert("lo1", SelectionTarget(), "after", "x"),
     ):
         with pytest.raises(OfficeError) as raised:
             await call
         assert raised.value.code is ErrorCode.UNSUPPORTED
-    assert Capability.COMMENTS not in fake.capabilities()

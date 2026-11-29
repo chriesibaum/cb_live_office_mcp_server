@@ -97,6 +97,10 @@ export class PaneConnection {
                 this.deps.onState("rejected", msg.message || msg.reason || "rejected by the daemon");
                 ws.close(1000, "rejected");
                 return;
+            case "sessions":
+                if (this.welcomed)
+                    this.deps.onSessions?.(msg.seq, msg.sessions);
+                return;
             case "call": {
                 const reply = await this.deps.handle(String(msg.method), msg.params);
                 if (ws.readyState === OPEN)

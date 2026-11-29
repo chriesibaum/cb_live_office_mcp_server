@@ -335,3 +335,622 @@ async def test_text_across_a_tracked_deletion_is_refused_without_writing(edit_lo
     err = await office_error(replace(daemon, old="lazy", new="x"))
     assert err.code is ErrorCode.CONFLICT_NOT_FOUND
     assert (await edit_lo("test_state"))["undo"] == before["undo"]
+
+
+# --- B1: outline, sections, find and selection in a real Writer ---------------------------
+
+B1_FIXTURE = FIXTURES / "b1.fodt"
+
+
+@pytest.fixture
+async def b1_lo(libreoffice, daemon, monkeypatch):
+    monkeypatch.setenv("CB_LIVE_OFFICE_HELPER_TESTING", "1")
+    await asyncio.to_thread(libreoffice.start, B1_FIXTURE)
+    assert await open_documents(daemon)
+    key = daemon.registry.resolve("lo1").key
+    backend = backend_of(daemon)
+
+    async def probe(method, **params):
+        return await backend._call(method, {"doc": key, **params})
+
+    return probe
+
+
+async def test_b1_outline_sections_and_find(b1_lo, daemon):
+    paras = (await daemon.tools.call("read", {"document": "lo1", "format": "json"}))["paragraphs"]
+    assert [(p.text, p.level) for p in paras] == [
+        ("Guide", 1), ("Welcome to the guide.", 0), ("Install", 2), ("Run the installer.", 0), ("macOS", 3),
+        ("The quick fox runs the installer.", 0), ("Zusammenfassung", 2), ("Summary text.", 0), ("Notes", 1),
+        ("Last paragraph.", 0),
+    ]
+    assert paras[6].style == "Kapitel"  # a custom style counts by its outline level
+
+    out = await daemon.tools.call("get_outline", {"document": "lo1"})
+    assert [(h["index"], h["level"], h["end"]) for h in out["headings"]] == [
+        (0, 1, 8), (2, 2, 6), (4, 3, 6), (6, 2, 8), (8, 1, 10),
+    ]
+    sec = await daemon.tools.call("read", {"document": "lo1", "heading": "Install", "format": "json"})
+    assert (sec["start"], sec["end"]) == (2, 6)
+
+    found = await daemon.tools.call("find", {"document": "lo1", "query": "installer"})
+    assert [(m["paragraph"], m["start"], m["heading"]["text"]) for m in found["matches"]] == [
+        (3, 8, "Install"), (5, 23, "macOS"),
+    ]
+    assert (await daemon.tools.call("find", {"document": "lo1", "query": "lazy"}))["total"] == 0  # deleted
+
+
+async def test_b1_selection_and_its_context_without_changing_anything(b1_lo, daemon):
+    async def selection():
+        return await daemon.tools.call("get_selection", {"document": "lo1"})
+
+    await b1_lo("test_select", paragraph=3, start=8, end=17)  # "installer"
+    state, view = await b1_lo("test_state"), await b1_lo("test_view")
+    s = await selection()
+    assert s["text"] == "installer" and view["string"] == "installer"
+    assert s["start"] == {"paragraph": 3, "offset": 8} and s["end"] == {"paragraph": 3, "offset": 17}
+    assert (s["before"], s["after"]) == ("Run the ", ".")
+    assert [h["text"] for h in s["headings"]] == ["Guide", "Install"]
+    assert s["previous"]["text"] == "Install" and s["next"]["text"] == "macOS"
+    assert await b1_lo("test_state") == state and await b1_lo("test_view") == view  # read-only
+
+    # Raw "The quick lazy fox runs ...": backward from raw 18 to raw 12, inside the deleted "lazy ".
+    await b1_lo("test_select", paragraph=5, start=12, end=18, backward=True)
+    s = await selection()
+    assert s["start"] == {"paragraph": 5, "offset": 10} and s["end"] == {"paragraph": 5, "offset": 13}
+    assert s["text"] == "fox" and s["before"] == "The quick "
+
+    await b1_lo("test_select", paragraph=3, start=4, end_paragraph=5, end=3)
+    s = await selection()
+    assert s["text"] == "the installer.\nmacOS\nThe"
+    assert [p["index"] for p in s["paragraphs"]] == [3, 4, 5]
+
+    await b1_lo("test_select", paragraph=8, start=0, end=0)
+    s = await selection()
+    assert s["collapsed"] is True and s["headings"] == [{"index": 8, "level": 1, "text": "Notes"}]
+    assert (await b1_lo("test_state"))["modified"] is False
+
+
+# --- B2: paragraph ids and the paragraph/range guard in a real Writer -----------------
+
+
+async def test_b2_ids_locate_but_the_hash_decides(b1_lo, daemon):
+    from cb_live_office_mcp_server.model import ParagraphRangeTarget, ParagraphTarget
+
+    async def paras():
+        return (await daemon.tools.call("read", {"document": "lo1", "format": "json"}))["paragraphs"]
+
+    async def resolve(target):
+        return await backend_of(daemon).resolve_target(daemon.registry.resolve("lo1").key, target)
+
+    def target(p):
+        return ParagraphTarget(p.index, p.hash, p.id)
+
+    first = await paras()
+    assert all(p.id and p.id.startswith("lp") for p in first) and len({p.id for p in first}) == len(first)
+    assert [p.id for p in await paras()] == [p.id for p in first]
+    undo = len((await b1_lo("test_state"))["undo"])
+
+    # The user moves "Run the installer." below "macOS" (Ctrl+Alt+Down, untracked): its id follows it.
+    run = target(first[3])
+    await b1_lo("test_user", op="move_down", paragraph=3, track=False)
+    now = await paras()
+    assert now[4].text == "Run the installer." and now[4].id == run.id
+    assert await resolve(run) == range(4, 5)
+
+    # Enter at its end: LibreOffice gives its id to the new empty paragraph, the index finds the target.
+    run = target(now[4])
+    await b1_lo("test_user", op="enter_at_end", paragraph=4)
+    now = await paras()
+    assert (now[5].text, now[5].id) == ("", run.id)
+    assert await resolve(run) == range(4, 5)
+
+    # The paragraph holding the id is deleted: the id is gone, index + hash still finds the target.
+    await b1_lo("test_user", op="delete", paragraph=5, track=False)
+    now = await paras()
+    assert run.id not in {p.id for p in now}
+    assert await resolve(run) == range(4, 5)
+
+    # The hash is over visible text: paragraph 5 holds a tracked deletion ("lazy ").
+    assert now[5].text == "The quick fox runs the installer."
+    rng = ParagraphRangeTarget(5, 7, {p.index: p.hash for p in now[5:8]})
+    assert await resolve(rng) == range(5, 8)
+
+    # One typed character rejects the whole range.
+    await b1_lo("test_user", op="type_at_end", paragraph=7, text="!")
+    with pytest.raises(OfficeError) as info:
+        await resolve(rng)
+    assert info.value.code is ErrorCode.CONFLICT_CHANGED and info.value.details == {"changed": [7]}
+
+    # A tracked move is a tracked deletion plus a new paragraph: new id, shifted index, so a conflict.
+    now = await paras()
+    run = target(now[4])
+    await b1_lo("test_user", op="move_down", paragraph=4, track=True)
+    assert run.id not in {p.id for p in await paras() if p.text == "Run the installer."}
+    with pytest.raises(OfficeError) as info:
+        await resolve(run)
+    assert info.value.code is ErrorCode.CONFLICT_CHANGED
+    # The checks never wrote: only the user's five edits are on the undo stack.
+    assert len((await b1_lo("test_state"))["undo"]) == undo + 5
+
+
+# --- B3: replace_selection in a real Writer ----------------------------------------------
+
+
+@pytest.fixture
+async def b3_lo(libreoffice, daemon, monkeypatch):
+    monkeypatch.setenv("CB_LIVE_OFFICE_HELPER_TESTING", "1")
+    await asyncio.to_thread(libreoffice.start, FIXTURE)
+    assert await open_documents(daemon)
+    key = daemon.registry.resolve("lo1").key
+    backend = backend_of(daemon)
+
+    async def probe(method, **params):
+        return await backend._call(method, {"doc": key, **params})
+
+    return probe
+
+
+async def replace_sel(daemon, new, **args):
+    return await daemon.tools.call("replace_selection", {"document": "lo1", "new": new, **args})
+
+
+async def test_b3_replaces_the_selection_as_one_undo_step(b3_lo, daemon):
+    before = await body(daemon)
+    await b3_lo("test_select", paragraph=1, start=10, end=15)  # "brown"
+    r = await replace_sel(daemon, "red")
+    assert r["old_text"] == "brown" and r["tracked"] is True
+    assert r["paragraphs"][0]["text"] == "The quick red fox jumps over the dog."
+    [marker] = await b3_lo("test_comments")
+    assert marker["name"] == r["marker_comment_id"] and marker["anchor"] == "red"
+    assert (await b3_lo("test_state"))["undo"][0] == "Calvin & Hobbes: replace selection"
+    await b3_lo("test_undo")
+    assert await body(daemon) == before and await b3_lo("test_comments") == []
+
+
+async def test_b3_queued_call_replaces_the_selection_at_execution(b3_lo, daemon):
+    await b3_lo("test_select", paragraph=3, start=0, end=4)  # "Last" when the call arrives
+    async with daemon.tools.edits.turn("lo1"):  # another agent's edit holds the document
+        queued = asyncio.create_task(replace_sel(daemon, "slow"))
+        await asyncio.sleep(0.2)
+        assert not queued.done()
+        await b3_lo("test_select", paragraph=1, start=4, end=9)  # the user selects "quick" instead
+    r = await queued
+    assert r["old_text"] == "quick"
+    assert (await body(daemon))[1] == "The slow brown fox jumps over the dog."
+    assert (await body(daemon))[3] == "Last paragraph."
+
+
+async def test_b3_selection_with_the_paragraph_mark_keeps_the_paragraph(b3_lo, daemon):
+    await b3_lo("test_select", paragraph=0, start=0, end_paragraph=1, end=0)
+    r = await replace_sel(daemon, "B3 fixture")
+    assert r["old_text"] == "A6 fixture"
+    text = await body(daemon)
+    assert text[0] == "B3 fixture" and len(text) == 4
+
+
+async def test_b3_refusals_write_nothing(b3_lo, daemon):
+    before = await b3_lo("test_state")
+    await b3_lo("test_select", paragraph=1, start=4, end=4)  # a bare cursor
+    assert (await office_error(replace_sel(daemon, "x"))).code is ErrorCode.CONFLICT_NOT_FOUND
+    await b3_lo("test_select", paragraph=1, start=4, end_paragraph=2, end=3)
+    err = await office_error(replace_sel(daemon, "x"))
+    assert err.code is ErrorCode.UNSUPPORTED and "paragraph" in err.message
+    await b3_lo("test_select", paragraph=1, start=31, end=42)  # over the tracked deletion "lazy "
+    err = await office_error(replace_sel(daemon, "x"))
+    assert err.code is ErrorCode.UNSUPPORTED and "tracked deletion" in err.message
+    assert (await b3_lo("test_state"))["undo"] == before["undo"]
+    assert await b3_lo("test_comments") == []
+
+
+# --- B5: insert_paragraphs in a real Writer ------------------------------------------------
+
+
+async def insert(daemon, content, settings=None, **args):
+    from cb_live_office_mcp_server.model import AgentSettings
+
+    return await daemon.tools.call(
+        "insert_paragraphs", {"document": "lo1", "content": content, **args}, settings or AgentSettings()
+    )
+
+
+async def read_md(daemon, **args):
+    """The read lines without the header, index and hash: '<style?> | <content>'."""
+    out = await daemon.tools.call("read", {"document": "lo1", **args})
+    return [line.split(" ", 2)[2] for line in out.splitlines()[1:]]
+
+
+B5_CONTENT = "Steps for **every** system:\n- first *step*\n    1. nested **bold *both***\n    2. two\n- second\n## Next part"
+
+
+async def test_b5_insert_after_a_heading_keeps_order_lists_and_emphasis_in_one_undo_step(b1_lo, daemon):
+    before = await body(daemon)
+    before_redlines = await b1_lo("test_redlines")
+    r = await insert(daemon, B5_CONTENT, heading="Install")
+    assert r["tracked"] is True and [p["index"] for p in r["paragraphs"]] == [3, 4, 5, 6, 7, 8]
+    assert await read_md(daemon, start=2, end=10) == [
+        "| ## Install",
+        "| Steps for **every** system:",
+        "| - first *step*",
+        "|     1. nested **bold *both***",
+        "|     2. two",
+        "| - second",
+        "| ## Next part",
+        "| Run the installer.",
+    ]
+    [marker] = await b1_lo("test_comments")
+    assert marker["name"] == r["marker_comment_id"] and marker["anchor"].startswith("Steps for every system:")
+    assert marker["anchor"].endswith("Next part")
+    added = [r for r in await b1_lo("test_redlines") if r not in before_redlines]
+    assert {r["author"] for r in added} == {"A6 Tester"}  # LO's own (F13)
+    state = await b1_lo("test_state")
+    assert state["undo"][0] == "Calvin & Hobbes: insert paragraphs" and state["location"] == ""
+    await b1_lo("test_undo")
+    assert await body(daemon) == before and await b1_lo("test_comments") == []
+
+
+async def test_b5_before_and_after_paragraph_and_text_anchors(b1_lo, daemon):
+    paras = (await daemon.tools.call("read", {"document": "lo1", "format": "json"}))["paragraphs"]
+    welcome = paras[1]
+    r = await insert(daemon, "Before welcome", position="before", paragraph=1, expect_hash=welcome.hash,
+                     id=welcome.id)
+    assert [p["text"] for p in r["paragraphs"]] == ["Before welcome"] and r["paragraphs"][0]["index"] == 1
+    await insert(daemon, "- after *summary*", text="Summary", position="after")
+    await insert(daemon, "1. before notes", heading="Notes", position="before")
+    await insert(daemon, "# Top", text="Guide", position="before")
+    md = await read_md(daemon)
+    assert md[:4] == ["| # Top", "| # Guide", "| Before welcome", "| Welcome to the guide."]
+    assert md[-6:] == ["| ## Zusammenfassung", "| Summary text.", "| - after *summary*",
+                       "| 1. before notes", "| # Notes", "| Last paragraph."]
+    # Body text after a body paragraph takes its style; the anchor stays as it was.
+    after = (await daemon.tools.call("read", {"document": "lo1", "format": "json"}))["paragraphs"]
+    assert after[2].style == after[3].style == welcome.style and after[3].id == welcome.id
+
+
+async def test_b5_refusals_write_nothing(b1_lo, daemon):
+    before = await b1_lo("test_state")
+    err = await office_error(insert(daemon, "x", text="no such text"))
+    assert err.code is ErrorCode.CONFLICT_NOT_FOUND
+    err = await office_error(insert(daemon, "x", paragraph=1, expect_hash="00000000"))
+    assert err.code is ErrorCode.CONFLICT_CHANGED
+    err = await office_error(insert(daemon, "x", text="lazy"))  # only in a tracked deletion
+    assert err.code is ErrorCode.CONFLICT_NOT_FOUND
+    assert (await b1_lo("test_state"))["undo"] == before["undo"] and await b1_lo("test_comments") == []
+
+
+
+# --- B6: delete_paragraphs and set_style in a real Writer ------------------------------------
+
+
+async def json_paras(daemon):
+    return (await daemon.tools.call("read", {"document": "lo1", "format": "json"}))["paragraphs"]
+
+
+def range_args(paras, start, end):
+    return {"document": "lo1", "start": start, "end": end, "expect_hashes": [p.hash for p in paras[start : end + 1]]}
+
+
+async def test_b6_tracked_delete_of_a_range_is_one_undo_step(b1_lo, daemon):
+    before = await json_paras(daemon)
+    before_redlines = await b1_lo("test_redlines")
+    r = await daemon.tools.call("delete_paragraphs", range_args(before, 3, 5))
+    assert r["old_text"] == "Run the installer.\nmacOS\nThe quick fox runs the installer."
+    assert r["deleted"] == 3 and r["tracked"] is True
+    after = await json_paras(daemon)
+    # Tracked: the paragraphs stay until the user accepts the deletion; they read as empty.
+    assert [p.text for p in after] == [p.text if not 3 <= p.index <= 5 else "" for p in before]
+    # Surviving paragraphs keep their styles (the break deleted is the one before the range). The
+    # struck-through paragraphs show the previous paragraph's style until the user reviews them.
+    assert [p.style for p in after if not 3 <= p.index <= 5] == [p.style for p in before if not 3 <= p.index <= 5]
+    added = [x for x in await b1_lo("test_redlines") if x not in before_redlines]
+    assert {x["type"] for x in added if x["text"]} == {"Delete"}
+    assert {x["author"] for x in added} == {"A6 Tester"}  # LO's own (F13)
+    [marker] = await b1_lo("test_comments")
+    assert marker["name"] == r["marker_comment_id"] and marker["content"] == "[Calvin & Hobbes] edited"
+    assert marker["author"] == "A6 Tester"  # D37
+    state = await b1_lo("test_state")
+    assert state["undo"][0] == "Calvin & Hobbes: delete paragraphs" and state["location"] == ""
+    assert state["track_changes"] is True
+    await b1_lo("test_undo")
+    assert [(p.text, p.style) for p in await json_paras(daemon)] == [(p.text, p.style) for p in before]
+    assert await b1_lo("test_comments") == [] and await b1_lo("test_redlines") == before_redlines
+    # The user rejects all changes: every paragraph is back with its style (and the reviewer's
+    # earlier deletion of "lazy " is rejected too).
+    await daemon.tools.call("delete_paragraphs", range_args(before, 3, 5))
+    await b1_lo("test_review", accept=False)
+    rejected = await json_paras(daemon)
+    assert [p.style for p in rejected] == [p.style for p in before]
+    assert rejected[5].text == "The quick lazy fox runs the installer."
+    assert [p.text for p in rejected if p.index != 5] == [p.text for p in before if p.index != 5]
+    await b1_lo("test_undo")
+    await b1_lo("test_undo")
+    # The user accepts: the paragraphs are gone, the others as they were.
+    await daemon.tools.call("delete_paragraphs", range_args(before, 3, 5))
+    await b1_lo("test_review", accept=True)
+    accepted = await json_paras(daemon)
+    assert [(p.text, p.style) for p in accepted] == [(p.text, p.style) for p in before if not 3 <= p.index <= 5]
+
+
+async def test_b6_delete_from_the_first_paragraph_keeps_the_next_ones_style(b1_lo, daemon):
+    before = await json_paras(daemon)
+    await daemon.tools.call("delete_paragraphs", range_args(before, 0, 1))
+    after = await json_paras(daemon)
+    assert [p.text for p in after[:2]] == ["", ""]
+    assert [(p.text, p.style) for p in after[2:]] == [(p.text, p.style) for p in before[2:]]
+    await b1_lo("test_review", accept=True)
+    assert [(p.text, p.style) for p in await json_paras(daemon)] == [(p.text, p.style) for p in before[2:]]
+
+
+async def test_b6_untracked_delete_only_when_allowed(b1_lo, daemon):
+    from cb_live_office_mcp_server.model import AgentSettings
+
+    await b1_lo("test_set_tracking", on=False)
+    before = await json_paras(daemon)
+    err = await office_error(daemon.tools.call("delete_paragraphs", range_args(before, 7, 7)))
+    assert err.code is ErrorCode.TRACKING_OFF
+    r = await daemon.tools.call("delete_paragraphs", {**range_args(before, 7, 7), "track": False},
+                                AgentSettings("Hobbes"))
+    assert r["tracked"] is False
+    assert [(p.text, p.style) for p in await json_paras(daemon)] == [
+        (p.text, p.style) for p in before if p.index != 7
+    ]
+    [marker] = await b1_lo("test_comments")
+    assert marker["content"] == "[Hobbes] edited" and marker["name"] == r["marker_comment_id"]
+    assert (await b1_lo("test_state"))["track_changes"] is False  # never switched
+    # Through the last paragraph: gone, as in Word; the paragraph before keeps its style.
+    now = await json_paras(daemon)
+    await daemon.tools.call("delete_paragraphs", {**range_args(now, 7, 8), "track": False},
+                            AgentSettings(mark_edits="none"))
+    assert [(p.text, p.style) for p in await json_paras(daemon)] == [(p.text, p.style) for p in now[:7]]
+    await b1_lo("test_undo")
+    await b1_lo("test_undo")
+    assert [p.text for p in await json_paras(daemon)] == [p.text for p in before]
+
+
+async def test_b6_stale_range_leaves_every_paragraph_intact(b1_lo, daemon):
+    before = await json_paras(daemon)
+    await b1_lo("test_user", paragraph=4, op="type_at_end", text=" (Sonoma)")
+    state = await b1_lo("test_state")
+    for tool, extra in (("delete_paragraphs", {}), ("set_style", {"style": "Heading 1", "track": False})):
+        err = await office_error(daemon.tools.call(tool, {**range_args(before, 3, 5), **extra}))
+        assert err.code is ErrorCode.CONFLICT_CHANGED and err.details["changed"] == [4]
+    after = await json_paras(daemon)
+    assert [(p.text, p.style) for p in after] == [
+        (p.text + (" (Sonoma)" if p.index == 4 else ""), p.style) for p in before
+    ]
+    assert (await b1_lo("test_state"))["undo"] == state["undo"] and await b1_lo("test_comments") == []
+
+
+async def test_b6_set_style_affects_only_its_target_in_one_undo_step(b1_lo, daemon):
+    before = await json_paras(daemon)
+    before_redlines = await b1_lo("test_redlines")
+    state = await b1_lo("test_state")
+    # LibreOffice records no revision for a paragraph style (a UNO write, or XRedline.makeRedline,
+    # whose revision rejecting does not undo): with track=true the call is refused, nothing written.
+    err = await office_error(daemon.tools.call("set_style", {"style": "Heading 3", **range_args(before, 7, 7)}))
+    assert err.code is ErrorCode.UNSUPPORTED and "track=false" in err.hint
+    assert (await b1_lo("test_state"))["undo"] == state["undo"]
+    r = await daemon.tools.call("set_style", {"style": "Heading 3", **range_args(before, 7, 7), "track": False})
+    assert r["old_styles"] == ["Standard"] and r["tracked"] is False
+    assert [(p["index"], p["style"], p["level"], p["hash"]) for p in r["paragraphs"]] == [
+        (7, "Heading 3", 3, before[7].hash)
+    ]
+    assert (await read_md(daemon, start=6, end=9)) == ["| ## Zusammenfassung", "| ### Summary text.", "| # Notes"]
+    after = await json_paras(daemon)
+    assert [(p.text, p.style) for p in after if p.index != 7] == [(p.text, p.style) for p in before if p.index != 7]
+    [marker] = await b1_lo("test_comments")
+    assert marker["anchor"] == "Summary text." and marker["name"] == r["marker_comment_id"]
+    added = [x for x in await b1_lo("test_redlines") if x not in before_redlines]
+    assert [(x["type"], x["text"]) for x in added] == [("Insert", "")]  # the marker's anchor only
+    assert {x["author"] for x in added} == {"A6 Tester"}  # LO's own (F13)
+    state = await b1_lo("test_state")
+    assert state["undo"][0] == "Calvin & Hobbes: set style" and state["location"] == ""
+    assert state["track_changes"] is True  # never switched
+    await b1_lo("test_undo")
+    assert [(p.text, p.style) for p in await json_paras(daemon)] == [(p.text, p.style) for p in before]
+    assert await b1_lo("test_comments") == []
+
+
+async def test_b6_set_style_by_display_name_and_unknown_style(b1_lo, daemon):
+    from cb_live_office_mcp_server.model import AgentSettings
+
+    before = await json_paras(daemon)
+    r = await daemon.tools.call("set_style", {"style": "Default Paragraph Style", **range_args(before, 8, 9),
+                                              "track": False}, AgentSettings(mark_edits="none"))
+    assert [p["style"] for p in r["paragraphs"]] == ["Standard", "Standard"] and r["paragraphs"][0]["level"] == 0
+    assert "marker_comment_id" not in r and await b1_lo("test_comments") == []
+    state = await b1_lo("test_state")
+    err = await office_error(daemon.tools.call("set_style", {"style": "No Such Style", **range_args(before, 0, 0),
+                                                             "track": False}))
+    assert err.code is ErrorCode.CONFLICT_NOT_FOUND and "Heading 1" in err.details["available"]
+    assert (await b1_lo("test_state"))["undo"] == state["undo"]
+
+
+
+
+# --- B7: list_comments and add_comment in a real Writer -------------------------------------
+
+
+async def test_b7_add_and_list_comments(b1_lo, daemon):
+    from cb_live_office_mcp_server.model import AgentSettings
+
+    susan = await b1_lo("test_user_comment", paragraph=1, author="Susan Reviewer", initials="SR",
+                        text="Is this welcoming?", resolved=True)
+    await b1_lo("test_user_comment", paragraph=1, author="Tom", initials="T", text="Yes.", reply_to=susan)
+    others = await b1_lo("test_comments")
+    redlines = await b1_lo("test_redlines")
+
+    err = await office_error(daemon.tools.call("add_comment", {"document": "lo1", "text": "x", "anchor": "installer"}))
+    assert err.code is ErrorCode.AMBIGUOUS
+    r = await daemon.tools.call("add_comment", {"document": "lo1", "text": "Check this.", "anchor": "installer",
+                                                "occurrence": 2})
+    assert (r["text"], r["anchor_text"], r["paragraph"]) == ("[Calvin & Hobbes] Check this.", "installer", 5)
+    assert r["author"] == "A6 Tester" and r["date"]  # the profile user and the clock (D37)
+
+    listed = (await daemon.tools.call("list_comments", {"document": "lo1"}))["comments"]
+    assert [(c["id"], c["paragraph"]) for c in listed] == [(susan, 1), (r["id"], 5)]
+    thread = listed[0]
+    assert (thread["author"], thread["text"], thread["anchor_text"], thread["resolved"]) == (
+        "Susan Reviewer", "Is this welcoming?", "Welcome to the guide.", True)
+    assert [(x["author"], x["text"], x["parent_id"]) for x in thread["replies"]] == [("Tom", "Yes.", susan)]
+    assert listed[1]["resolved"] is False and listed[1]["replies"] == []
+    # Other comments' authors, initials and dates are unchanged; revision authors stay LO's own (F13).
+    now = await b1_lo("test_comments")
+    assert [c for c in now if c["name"] != r["id"]] == others
+    [mine] = [c for c in now if c["name"] == r["id"]]
+    assert mine["author"] == "A6 Tester" and mine["year"] >= 2026  # the profile (no initials set) and the clock
+    assert {x["author"] for x in await b1_lo("test_redlines")} <= {x["author"] for x in redlines} | {"A6 Tester"}
+
+    state = await b1_lo("test_state")
+    assert state["undo"][0] == "Calvin & Hobbes: comment" and state["location"] == ""
+    await b1_lo("test_undo")  # one undo removes the comment, nothing else
+    assert await b1_lo("test_comments") == others
+
+    # A whole paragraph, a custom label, and tracking off: comments need no tracking.
+    await b1_lo("test_set_tracking", on=False)
+    paras = await json_paras(daemon)
+    r = await daemon.tools.call("add_comment", {"document": "lo1", "text": "Short?", "paragraph": 7,
+                                                "expect_hash": paras[7].hash}, AgentSettings("Hobbes"))
+    assert (r["text"], r["anchor_text"]) == ("[Hobbes] Short?", "Summary text.")
+    assert [p.text for p in await json_paras(daemon)] == [p.text for p in paras]
+    assert (await b1_lo("test_state"))["track_changes"] is False
+
+
+async def test_b7_refusals_write_nothing(b1_lo, daemon):
+    state = await b1_lo("test_state")
+    err = await office_error(daemon.tools.call("add_comment", {"document": "lo1", "text": "x", "anchor": "lazy"}))
+    assert err.code is ErrorCode.CONFLICT_NOT_FOUND  # only in a tracked deletion (D35)
+    err = await office_error(daemon.tools.call("add_comment", {"document": "lo1", "text": "x", "paragraph": 1,
+                                                               "expect_hash": "00000000"}))
+    assert err.code is ErrorCode.CONFLICT_CHANGED
+    assert (await b1_lo("test_state"))["undo"] == state["undo"] and await b1_lo("test_comments") == []
+
+
+# --- B8: replies and resolution in a real Writer ---------------------------------------------
+
+
+async def test_b8_reply_joins_the_thread_in_one_undo_step(b1_lo, daemon):
+    from cb_live_office_mcp_server.model import AgentSettings
+
+    susan = await b1_lo("test_user_comment", paragraph=1, author="Susan Reviewer", initials="SR",
+                        text="Is this welcoming?")
+    tom = await b1_lo("test_user_comment", paragraph=1, author="Tom", initials="T", text="Yes.", reply_to=susan)
+    others = await b1_lo("test_comments")
+    texts = [p.text for p in await json_paras(daemon)]
+
+    r = await daemon.tools.call("add_comment", {"document": "lo1", "text": "Agreed.", "reply_to": susan},
+                                AgentSettings("Hobbes"))
+    assert (r["text"], r["parent_id"], r["paragraph"]) == ("[Hobbes] Agreed.", susan, 1)
+    assert r["author"] == "A6 Tester" and r["date"]  # the profile user and the clock (D37)
+    listed = (await daemon.tools.call("list_comments", {"document": "lo1"}))["comments"]
+    assert [c["id"] for c in listed] == [susan]  # no separate top-level comment
+    assert [(x["id"], x["author"], x["parent_id"]) for x in listed[0]["replies"]] == [
+        (tom, "Tom", susan), (r["id"], "A6 Tester", susan)]
+    now = await b1_lo("test_comments")
+    assert [c for c in now if c["name"] != r["id"]] == others  # other comments untouched (F13)
+    [mine] = [c for c in now if c["name"] == r["id"]]
+    assert mine["parent"] == susan
+    assert [p.text for p in await json_paras(daemon)] == texts
+
+    # A reply to a reply nests under it (as in LO's UI) and shows in the root's thread.
+    r2 = await daemon.tools.call("add_comment", {"document": "lo1", "text": "Me too.", "reply_to": tom})
+    assert r2["parent_id"] == susan
+    assert [c for c in await b1_lo("test_comments") if c["name"] == r2["id"]][0]["parent"] == tom
+
+    state = await b1_lo("test_state")
+    assert state["undo"][0] == "Calvin & Hobbes: reply" and state["location"] == ""
+    await b1_lo("test_undo")
+    await b1_lo("test_undo")  # one undo per reply
+    assert await b1_lo("test_comments") == others
+
+
+async def test_b8_resolve_updates_only_its_comment(b1_lo, daemon):
+    from cb_live_office_mcp_server.model import AgentSettings
+
+    a = await b1_lo("test_user_comment", paragraph=1, author="Susan", text="One")
+    reply = await b1_lo("test_user_comment", paragraph=1, author="Tom", text="Re", reply_to=a)
+    b = await b1_lo("test_user_comment", paragraph=4, author="Tom", text="Two")
+    before = await b1_lo("test_comments")
+    r = await daemon.tools.call("resolve_comment", {"document": "lo1", "comment_id": a}, AgentSettings("Hobbes"))
+    assert r == {"document": "lo1", "id": a, "resolved": True}
+    listed = {c["id"]: c["resolved"] for c in (await daemon.tools.call("list_comments", {"document": "lo1"}))["comments"]}
+    assert listed == {a: True, b: False}
+    now = await b1_lo("test_comments")
+    assert [{**c, "resolved": False} if c["name"] == a else c for c in now] == before  # only Resolved changed
+    assert (await b1_lo("test_state"))["undo"][0] == "Hobbes: resolve comment"
+    await daemon.tools.call("resolve_comment", {"document": "lo1", "comment_id": a, "resolved": False})
+    assert await b1_lo("test_comments") == before
+
+    state = await b1_lo("test_state")
+    err = await office_error(daemon.tools.call("resolve_comment", {"document": "lo1", "comment_id": reply}))
+    assert err.code is ErrorCode.UNSUPPORTED and a in err.hint
+    err = await office_error(daemon.tools.call("resolve_comment", {"document": "lo1", "comment_id": "nope"}))
+    assert err.code is ErrorCode.CONFLICT_NOT_FOUND
+    err = await office_error(daemon.tools.call("add_comment", {"document": "lo1", "text": "x", "reply_to": "nope"}))
+    assert err.code is ErrorCode.CONFLICT_NOT_FOUND
+    assert (await b1_lo("test_state"))["undo"] == state["undo"] and await b1_lo("test_comments") == before
+
+
+# --- B10: the agent cursor in the frame's status bar ---------------------------------
+
+
+async def b10_status_cleared(probe, timeout=3.0):
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while (await probe("test_status"))["shown"]:
+        assert loop.time() < deadline, "the status bar indicator was not cleared"
+        await asyncio.sleep(0.05)
+
+
+async def b10_snapshot(probe):
+    """Everything the agent cursor must leave alone (spec §5.2, S3)."""
+    return [await probe(m) for m in ("test_state", "test_view", "test_fingerprint", "test_comments", "test_redlines")]
+
+
+async def test_b10_cursor_changes_nothing_in_the_document(b1_lo, daemon):
+    from cb_live_office_mcp_server.cursor import CursorState, location_of
+
+    key = daemon.registry.resolve("lo1").key
+    backend = backend_of(daemon)
+    await b1_lo("test_select", paragraph=3, start=8, end=17)  # "installer"
+    before = await b10_snapshot(b1_lo)
+    assert before[0]["modified"] is False and before[1]["string"] == "installer"
+    paras = (await daemon.tools.call("read", {"document": "lo1", "format": "json"}))["paragraphs"]
+    for state in ("queued", "running"):
+        await backend.show_cursor(key, CursorState("Hobbes", "edit", state, location_of(paras, 3)))
+        assert (await b1_lo("test_status"))["shown"] is True
+        assert await b10_snapshot(b1_lo) == before
+    await backend.show_cursor(key, None)
+    assert (await b1_lo("test_status"))["shown"] is False
+    assert await b10_snapshot(b1_lo) == before
+    assert (await daemon.tools.call("get_selection", {"document": "lo1"}))["text"] == "installer"
+
+
+async def test_b10_edit_clears_its_cursor_and_adds_only_its_own_undo_step(b1_lo, daemon):
+    from cb_live_office_mcp_server.model import AgentSettings
+
+    undo = (await b1_lo("test_state"))["undo"]
+    texts = await body(daemon)
+    await replace(daemon, AgentSettings("Hobbes"), old="installer", within_paragraph=3, new="setup")
+    await b10_status_cleared(b1_lo)
+    assert len((await b1_lo("test_state"))["undo"]) == len(undo) + 1
+    await b1_lo("test_undo")
+    assert (await b1_lo("test_state"))["undo"] == undo and await body(daemon) == texts
+
+
+async def test_b10_cursor_clears_after_idle_while_the_edit_still_runs(b1_lo, daemon):
+    from cb_live_office_mcp_server.model import ParagraphTarget, paragraph_hash
+
+    daemon.cursors.idle = 0.5
+    doc = daemon.registry.resolve("lo1")
+    before = await b10_snapshot(b1_lo)
+    loop = asyncio.get_running_loop()
+    async with daemon.cursors.edit(doc, "Hobbes", "edit", ParagraphTarget(3, paragraph_hash("Run the installer."))) as e:
+        daemon.cursors.running(e)
+        await wait_until(lambda: daemon.cursors.shown("lo1") and daemon.cursors.shown("lo1").location)
+        assert daemon.cursors.shown("lo1").text == "Hobbes is editing: Install › Run the installer."
+        shown_at = loop.time()
+        assert (await b1_lo("test_status"))["shown"] is True
+        await wait_until(lambda: daemon.cursors.shown("lo1") is None, timeout=3)
+        assert loop.time() - shown_at < 1.5
+        await b10_status_cleared(b1_lo, timeout=1)
+    assert await b10_snapshot(b1_lo) == before

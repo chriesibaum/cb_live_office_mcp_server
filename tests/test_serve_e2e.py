@@ -75,7 +75,7 @@ async def test_two_shims_start_one_daemon(paths):
     try:
         a, b = await agent_a.started(), await agent_b.started()
         tools_a, tools_b = await asyncio.gather(a.list_tools(), b.list_tools())
-        assert [t.name for t in tools_a.tools] == ["list_documents", "read", "get_track_changes", "replace_text"]
+        assert [t.name for t in tools_a.tools] == ["list_documents", "get_outline", "read", "find", "get_selection", "get_track_changes", "replace_text", "replace_selection", "insert_paragraphs", "delete_paragraphs", "set_style", "list_comments", "add_comment", "resolve_comment", "wait_for_comments"]
         assert tools_a.tools == tools_b.tools
 
         # Both may have spawned a daemon; exactly one survives and owns the lock.

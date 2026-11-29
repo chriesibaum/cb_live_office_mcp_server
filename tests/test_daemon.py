@@ -104,7 +104,7 @@ async def test_tool_calls_and_last_action(daemon, paths):
     c, reply = await hello(paths, "agent")
     sid = reply["result"]["session"]["id"]
     names = [t["name"] for t in (await c.call("list_tools"))["result"]]
-    assert names == ["list_documents", "read", "get_track_changes", "replace_text"]
+    assert names == ["list_documents", "get_outline", "read", "find", "get_selection", "get_track_changes", "replace_text", "replace_selection", "insert_paragraphs", "delete_paragraphs", "set_style", "list_comments", "add_comment", "resolve_comment", "wait_for_comments"]
 
     docs = await c.call("call_tool", {"name": "list_documents", "arguments": {}})
     assert docs["result"] == [

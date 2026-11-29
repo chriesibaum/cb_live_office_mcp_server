@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- B1 fixture: nested headings (levels 1-3, a custom heading style at level 2), tracking on,
+     one tracked deletion ("lazy "). -->
+<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+  xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+  xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+  xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0"
+  xmlns:dc="http://purl.org/dc/elements/1.1/"
+  office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text">
+ <office:settings>
+  <config:config-item-set config:name="ooo:configuration-settings">
+   <config:config-item config:name="RecordChanges" config:type="boolean">true</config:config-item>
+  </config:config-item-set>
+ </office:settings>
+ <office:styles>
+  <style:style style:name="Kapitel" style:family="paragraph" style:default-outline-level="2"/>
+ </office:styles>
+ <office:body>
+  <office:text>
+   <text:tracked-changes text:track-changes="true">
+    <text:changed-region text:id="ct1">
+     <text:deletion>
+      <office:change-info><dc:creator>A Reviewer</dc:creator><dc:date>2026-11-29T10:00:00</dc:date></office:change-info>
+      <text:p>lazy </text:p>
+     </text:deletion>
+    </text:changed-region>
+   </text:tracked-changes>
+   <text:h text:outline-level="1">Guide</text:h>
+   <text:p>Welcome to the guide.</text:p>
+   <text:h text:outline-level="2">Install</text:h>
+   <text:p>Run the installer.</text:p>
+   <text:h text:outline-level="3">macOS</text:h>
+   <text:p>The quick <text:change text:change-id="ct1"/>fox runs the installer.</text:p>
+   <text:h text:style-name="Kapitel" text:outline-level="2">Zusammenfassung</text:h>
+   <text:p>Summary text.</text:p>
+   <text:h text:outline-level="1">Notes</text:h>
+   <text:p>Last paragraph.</text:p>
+  </office:text>
+ </office:body>
+</office:document>

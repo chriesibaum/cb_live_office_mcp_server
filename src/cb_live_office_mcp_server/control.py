@@ -118,12 +118,52 @@ def format_status(info: dict[str, Any], now: float | None = None) -> str:
         lines.append(f"  word:     {word['url']} ({state})")
     sessions = info.get("sessions") or []
     lines.append(f"  sessions: {len(sessions)}")
-    for s in sessions:
-        line = f"    {s['name']}  {s['id']}"
-        if action := s.get("last_action"):
-            doc = f" {action['document']}" if action.get("document") else ""
-            line += f"  last: {action['tool']}{doc} {action['result']} ({_duration(now - action['at'])} ago)"
-        lines.append(line)
+    lines += ["    " + session_line(s, now) for s in sessions]
+    return "\n".join(lines)
+
+
+def session_line(session: dict[str, Any], now: float) -> str:
+    """`name  id  last: tool doc outcome (code) at HH:MM:SS (5s ago)`; ids keep same names apart."""
+    line = f"{session['name']}  {session['id']}"
+    action = session.get("last_action")
+    if not action:
+        return line + "  last: –"
+    doc = f" {action['document']}" if action.get("document") else ""
+    outcome = action.get("outcome") or ("success" if action["result"] == "ok" else "error")
+    code = "" if action["result"] == "ok" else f" ({action['result']})"
+    at = time.strftime("%H:%M:%S", time.localtime(action["at"]))
+    return f"{line}  last: {action['tool']}{doc} {outcome}{code} at {at} ({_duration(now - action['at'])} ago)"
+
+
+def format_overview(info: dict[str, Any], now: float | None = None) -> str:
+    """`cb-live-office status`: connected editors, open documents, agent sessions (B11)."""
+    now = time.time() if now is None else now
+    backends = info.get("backends") or {}
+    lines = ["editors:"]
+    if "word" in backends:
+        word = backends["word"]
+        if not word.get("listening"):
+            lines.append(f"  word:     not listening: {word.get('error')}")
+        else:
+            lines.append(f"  word:     {word['panes']} pane(s) connected")
+    if "writer" in backends:
+        lo = backends["writer"]
+        state = f"{lo.get('libreoffice') or 'LibreOffice'} connected" if lo.get("connected") else "not connected"
+        if lo.get("error") and not lo.get("connected"):
+            state += f": {lo['error']}"
+        lines.append(f"  writer:   {state}")
+    if not ("word" in backends or "writer" in backends):
+        lines.append(f"  {info.get('editors', 0)} connected")
+    docs = info.get("documents") or []
+    lines.append(f"documents: {len(docs)}")
+    for d in docs:
+        flags = ["tracking on" if d.get("track_changes") else "tracking off"]
+        if d.get("active"):
+            flags.append("active")
+        lines.append(f"  {d['id']}  {d['editor']}  {d['title']!r}  ({', '.join(flags)})")
+    sessions = info.get("sessions") or []
+    lines.append(f"sessions: {len(sessions)}")
+    lines += ["  " + session_line(s, now) for s in sessions]
     return "\n".join(lines)
 
 

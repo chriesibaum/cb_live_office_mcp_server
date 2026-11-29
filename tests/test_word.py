@@ -193,7 +193,7 @@ async def test_serves_pane_with_current_token(backend, client_ssl):
 
 
 async def test_serves_built_pane_modules_and_icons(backend, client_ssl):
-    for name in ("taskpane.mjs", "connection.mjs", "commands.mjs", "protocol.mjs", "text.mjs"):
+    for name in ("taskpane.mjs", "connection.mjs", "commands.mjs", "protocol.mjs", "text.mjs", "sessions.mjs"):
         status, headers, body = await asyncio.to_thread(get, f"{backend.origin}/{name}", client_ssl)
         assert status == 200, name
         assert headers["Content-Type"].startswith("text/javascript")
@@ -323,8 +323,8 @@ async def test_read_and_tracking_state_through_pane(pane_factory, tools):
     result = await tools.call("read", {"format": "json"})
     assert result["document"] == "w1"
     assert [p.to_dict() for p in result["paragraphs"]] == [
-        {"index": 0, "style": "Heading 1", "text": "Title", "hash": paragraph_hash("Title"), "id": "ID-1"},
-        {"index": 1, "style": "Normal", "text": "Body text.", "hash": paragraph_hash("Body text."), "id": "ID-2"},
+        {"index": 0, "style": "Heading 1", "level": 1, "text": "Title", "hash": paragraph_hash("Title"), "id": "ID-1"},
+        {"index": 1, "style": "Normal", "level": 0, "text": "Body text.", "hash": paragraph_hash("Body text."), "id": "ID-2"},
     ]
     one = await tools.call("read", {"format": "json", "start": 1, "end": 2})
     assert [p.text for p in one["paragraphs"]] == ["Body text."]
@@ -429,11 +429,12 @@ async def test_pane_errors_map_to_structured_errors(pane_factory, backend):
 async def test_features_not_built_yet_are_unsupported(pane_factory, backend):
     await connected(pane_factory())
     assert backend.capabilities() == {
-        Capability.READ, Capability.REPLACE, Capability.TRACK_CHANGES, Capability.PARAGRAPH_IDS,
-        Capability.SINGLE_UNDO,
+        Capability.READ, Capability.SELECTION, Capability.REPLACE, Capability.INSERT, Capability.DELETE,
+        Capability.STYLES, Capability.TRACK_CHANGES, Capability.PARAGRAPH_IDS, Capability.SINGLE_UNDO,
+        Capability.COMMENTS, Capability.COMMENT_REPLIES, Capability.COMMENT_RESOLVE, Capability.CURSOR_STATUS,
     }
     err = await office_error(backend.replace_range("pane-1", ParagraphTarget(0, "x"), "new"))
-    assert err.code is ErrorCode.UNSUPPORTED and "B2/B3" in err.message
+    assert err.code is ErrorCode.UNSUPPORTED and "paragraph target" in err.message
 
 
 # --- bridge failures ------------------------------------------------------------
@@ -552,7 +553,7 @@ async def test_replace_sends_target_marker_and_track_to_the_pane(pane_factory, t
     }
     assert result == {
         "document": "w1", "old_text": "Body", "tracked": True, "marker_comment_id": "C7",
-        "paragraphs": [{"index": 1, "id": "ID-2", "style": "Normal", "text": "New text.",
+        "paragraphs": [{"index": 1, "id": "ID-2", "style": "Normal", "level": 0, "text": "New text.",
                         "hash": paragraph_hash("New text.")}],
     }
 

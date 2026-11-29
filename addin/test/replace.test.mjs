@@ -28,7 +28,7 @@ function fakeWord(texts, { mode = "TrackAll", searchSees = null, misreport = fal
   const write = (op) => state.writes.push({ op, sync: state.syncs });
   const paragraphs = texts.map((item, i) => {
     const [text, hidden] = typeof item === "string" ? [item, []] : item;
-    return { text, hidden: hidden.map((s) => [...s]), style: "Normal", uniqueLocalId: `P${i}`, load() {} };
+    return { text, hidden: hidden.map((s) => [...s]), style: "Normal", styleBuiltIn: "Normal", uniqueLocalId: `P${i}`, load() {} };
   });
 
   function range(para, start, end) {
@@ -143,7 +143,7 @@ test("tracked replace: edit and marker go into one final sync, nothing before it
   const Word = fakeWord(["The cat sat.", "A dog."]);
   const result = await replace(Word, { text: "cat", new: "tiger" });
   assert.deepEqual(result, {
-    status: "ok", paragraph: 0, old_text: "cat", text: "The tiger sat.", style: "Normal",
+    status: "ok", paragraph: 0, old_text: "cat", text: "The tiger sat.", style: "Normal", level: 0,
     id: "P0", tracked: true, marker_id: "C1",
   });
   // read: paragraphs, tracked changes (none), search; the write sync; the read-back finds the new

@@ -16,6 +16,9 @@
     .muted { color: var(--muted); }
     .ok { color: var(--ok); font-weight: 600; } .bad { color: var(--bad); font-weight: 600; } .wait { color: var(--wait); font-weight: 600; }
     #version-error { color: var(--bad); border: 1px solid var(--bad); padding: 6px 8px; border-radius: 4px; }
+    #cursor { border-left: 3px solid var(--wait); padding: 4px 8px; margin: 8px 0; background: var(--box); }
+    #cursor-text { display: block; margin-bottom: 4px; }
+    #sessions { white-space: pre-line; margin: 2px 0 8px 8px; }
     #log { font: 11px ui-monospace, Menlo, monospace; white-space: pre-wrap; max-height: 50vh; overflow: auto; background: var(--box); padding: 6px; margin-top: 12px; }
   </style>
 </head>
@@ -25,6 +28,9 @@
   <p>Document: <span id="title" class="muted">–</span></p>
   <p id="api" class="muted"></p>
   <p id="version-error" hidden></p>
+  <div id="cursor" hidden><span id="cursor-text"></span><button id="jump" type="button" hidden>Jump to</button></div>
+  <p>Agent sessions: <span id="session-count">0</span></p>
+  <p id="sessions" class="muted"></p>
   <p class="muted">Agents can reach this document while this pane is open. Close the pane to disconnect it.</p>
   <div id="log"></div>
   <script>window.CBLO_CONFIG = __CONFIG__;</script>

@@ -5,9 +5,11 @@
  * the document: no settings, no auto-open flag, no custom properties.
  */
 
-import { dispatch, paneInfo, type Env } from "./commands.mjs";
+import { dispatch, jumpTo, paneInfo, type Env } from "./commands.mjs";
 import { PaneConnection, type PaneState } from "./connection.mjs";
+import { CursorView } from "./cursor.mjs";
 import type { DocumentState } from "./protocol.mjs";
+import { SessionsView } from "./sessions.mjs";
 
 declare global {
   interface Window {
@@ -30,7 +32,14 @@ const STATE_TEXT: Record<PaneState, string> = {
   rejected: "not connected",
 };
 
+const cursor = new CursorView({ box: $("cursor"), text: $("cursor-text"), jump: $("jump") });
+const sessions = new SessionsView({ count: $("session-count"), list: $("sessions") });
+
 function setState(state: PaneState, detail?: string): void {
+  if (state !== "connected") {
+    cursor.clear(); // no daemon, no edit to show
+    sessions.clear();
+  }
   const el = $("state");
   el.textContent = detail ? `${STATE_TEXT[state]}: ${detail}` : STATE_TEXT[state];
   el.className = state === "connected" ? "ok" : state === "rejected" ? "bad" : "wait";
@@ -54,7 +63,16 @@ async function documentState(env: Env): Promise<DocumentState> {
 }
 
 function start(): void {
-  const env: Env = { Word, Office };
+  const env: Env = { Word, Office, ui: cursor };
+  // The only path from the agent cursor to Word: the user's click (§5.2).
+  $("jump").addEventListener("click", () => {
+    const info = cursor.current;
+    if (!info) return;
+    jumpTo(env, info).then(
+      (r) => r.selected == null && log("jump: the paragraph is gone"),
+      (e) => log(`jump failed: ${(e as Error).message}`),
+    );
+  });
   const info = paneInfo(Office);
   $("api").textContent = `Word ${info.version || "?"} · WordApi ${info.api[info.api.length - 1] || "none"}`;
   if (!info.supported) {
@@ -81,6 +99,7 @@ function start(): void {
       return reply;
     },
     onState: setState,
+    onSessions: (seq, list) => sessions.update(seq, list),
     log,
   });
   conn.start();

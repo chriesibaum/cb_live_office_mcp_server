@@ -33,25 +33,54 @@ import itertools
 import json
 import logging
 import re
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Literal
 
 from . import __version__
-from .backend import Content, EditorDocument, EditorEvents, replace_outcome, replace_params
+from .backend import (
+    add_comment_outcome,
+    add_comment_params,
+    require,
+    resolve_comment_outcome,
+    resolve_comment_params,
+    comments_outcome,
+    delete_outcome,
+    insert_outcome,
+    insert_params,
+    para_from_wire,
+    Content,
+    EditorDocument,
+    EditorEvents,
+    replace_outcome,
+    replace_params,
+    replace_selection_outcome,
+    replace_selection_params,
+    paragraph_edit_params,
+    style_outcome,
+    target_outcome,
+    target_params,
+)
+from .cursor import CursorState
 from .errors import ErrorCode, InvalidRequest, OfficeError
 from .ipc import RuntimePaths
+from .markdown import Block
 from .model import (
     Capability,
     Comment,
-    Editor,
     EditMarker,
+    Editor,
     EditResult,
     Para,
+    ParagraphRangeTarget,
     Paragraphs,
+    ParagraphTarget,
     Selection,
+    SelectionTarget,
     Target,
     TextTarget,
 )
+from .navigation import selection_outcome
 from .registry import CONNECT_HINT
 from .word import EditorPresence
 
@@ -73,7 +102,21 @@ SETUP_HINT = "Ask the user to run `cb-live-office setup` to update the LibreOffi
 BUSY_HINT = "Ask the user to close any open dialog in LibreOffice, then retry."
 
 WRITER_CAPABILITIES_BUILT: frozenset[Capability] = frozenset(
-    {Capability.READ, Capability.REPLACE, Capability.TRACK_CHANGES, Capability.SINGLE_UNDO}
+    {
+        Capability.READ,
+        Capability.SELECTION,
+        Capability.REPLACE,
+        Capability.INSERT,
+        Capability.DELETE,
+        Capability.STYLES,
+        Capability.TRACK_CHANGES,
+        Capability.PARAGRAPH_IDS,
+        Capability.SINGLE_UNDO,
+        Capability.COMMENTS,
+        Capability.COMMENT_REPLIES,
+        Capability.COMMENT_RESOLVE,
+        Capability.CURSOR_STATUS,
+    }
 )
 
 
@@ -391,11 +434,13 @@ class WriterBackend:
     async def get_paragraphs(self, doc: str, start: int = 0, end: int | None = None) -> list[Para]:
         return list((await self.read_paragraphs(doc, start, end)).items)
 
-    async def read_paragraphs(self, doc: str, start: int = 0, end: int | None = None) -> Paragraphs:
+    async def read_paragraphs(
+        self, doc: str, start: int = 0, end: int | None = None, *, formats: bool = False
+    ) -> Paragraphs:
         if start < 0 or (end is not None and end < start):
             raise InvalidRequest(f"bad paragraph interval {start}..{end}")
-        result = await self._call("get_paragraphs", {"doc": doc, "start": start, "end": end})
-        items = tuple(Para.make(p["index"], p["text"], p.get("style") or "") for p in result["paragraphs"])
+        result = await self._call("get_paragraphs", {"doc": doc, "start": start, "end": end} | ({"formats": True} if formats else {}))
+        items = tuple(para_from_wire(p) for p in result["paragraphs"])
         return Paragraphs(items, int(result["count"]))
 
     async def get_track_changes(self, doc: str) -> bool:
@@ -406,11 +451,11 @@ class WriterBackend:
             self._docs[doc] = EditorDocument(old.key, old.title, tracking)
         return tracking
 
-    def _not_built(self, what: str, item: str) -> OfficeError:
-        return OfficeError(ErrorCode.UNSUPPORTED, f"the Writer backend does not support {what} yet ({item})")
-
     async def get_selection(self, doc: str) -> Selection:
-        raise self._not_built("reading the selection", "B1")
+        return selection_outcome(await self._call("get_selection", {"doc": doc}))
+
+    async def resolve_target(self, doc: str, target: ParagraphTarget | ParagraphRangeTarget) -> range:
+        return target_outcome(target, await self._call("check_target", {"doc": doc, **target_params(target)}))
 
     async def replace_range(
         self,
@@ -421,37 +466,84 @@ class WriterBackend:
         track: bool = True,
         marker: EditMarker | None = None,
     ) -> EditResult:
-        if not isinstance(target, TextTarget):
+        if isinstance(target, SelectionTarget):
+            outcome = await self._call("replace_selection", {"doc": doc, **replace_selection_params(new, track, marker)})
+            result = replace_selection_outcome(doc, track, outcome)
+        elif isinstance(target, TextTarget):
+            outcome = await self._call("replace_text", {"doc": doc, **replace_params(target, new, track, marker)})
+            result = replace_outcome(doc, target, track, outcome)
+        else:
             raise OfficeError(
                 ErrorCode.UNSUPPORTED,
-                f"the Writer backend cannot replace a {target.to_dict()['type']} target yet (B2/B3)",
+                f"the Writer backend cannot replace a {target.to_dict()['type']} target",
             )
-        outcome = await self._call("replace_text", {"doc": doc, **replace_params(target, new, track, marker)})
-        return replace_outcome(doc, target, track, outcome)
+        return result
 
     async def insert(
         self,
         doc: str,
-        anchor: Target,
+        anchor: TextTarget | ParagraphTarget,
         where: Literal["before", "after"],
-        new: Content,
+        new: Sequence[Block],
         *,
         track: bool = True,
+        marker: EditMarker | None = None,
     ) -> EditResult:
-        raise self._not_built("inserting paragraphs", "B5")
+        params = insert_params(anchor, where, new, track, marker)
+        return insert_outcome(doc, anchor, track, await self._call("insert_paragraphs", {"doc": doc, **params}))
 
-    async def delete_range(self, doc: str, target: Target, *, track: bool = True) -> EditResult:
-        raise self._not_built("deleting paragraphs", "B6")
+    async def delete_range(
+        self,
+        doc: str,
+        target: ParagraphTarget | ParagraphRangeTarget,
+        *,
+        track: bool = True,
+        marker: EditMarker | None = None,
+    ) -> EditResult:
+        params = paragraph_edit_params(target, track, marker)
+        result = delete_outcome(doc, target, track, await self._call("delete_paragraphs", {"doc": doc, **params}))
+        return result
 
     async def set_style(
-        self, doc: str, target: Target, style: str, *, track: bool = True
+        self,
+        doc: str,
+        target: ParagraphTarget | ParagraphRangeTarget,
+        style: str,
+        *,
+        track: bool = True,
+        marker: EditMarker | None = None,
     ) -> EditResult:
-        raise self._not_built("setting styles", "B6")
+        params = paragraph_edit_params(target, track, marker, style=style)
+        result = style_outcome(doc, target, style, track, await self._call("set_style", {"doc": doc, **params}))
+        return result
+
+    async def show_cursor(self, doc: str, cursor: CursorState | None) -> None:
+        # The frame's status bar (XStatusIndicator); no document change (S3, B10).
+        if cursor is None:
+            await self._call("cursor_clear", {"doc": doc})
+        else:
+            await self._call("cursor_show", {"doc": doc, "text": cursor.text})
 
     async def list_comments(self, doc: str) -> list[Comment]:
-        raise self._not_built("comments", "B7")
+        return comments_outcome(await self._call("list_comments", {"doc": doc}))
 
     async def add_comment(
-        self, doc: str, target: Target, text: str, reply_to: str | None = None
+        self,
+        doc: str,
+        target: Target | None,
+        text: str,
+        reply_to: str | None = None,
+        *,
+        label: str | None = None,
     ) -> Comment:
-        raise self._not_built("comments", "B7")
+        if reply_to is not None:
+            require(self.capabilities(), Capability.COMMENT_REPLIES, self.editor)
+        params = add_comment_params(target, text, reply_to, label)
+        return add_comment_outcome(target, await self._call("add_comment", {"doc": doc, **params}))
+
+    async def resolve_comment(
+        self, doc: str, comment_id: str, resolved: bool = True, *, label: str | None = None
+    ) -> Comment:
+        require(self.capabilities(), Capability.COMMENT_RESOLVE, self.editor)
+        params = resolve_comment_params(comment_id, resolved, label)
+        return resolve_comment_outcome(await self._call("resolve_comment", {"doc": doc, **params}))

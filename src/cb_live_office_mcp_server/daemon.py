@@ -38,6 +38,7 @@ from typing import IO, Any
 
 from . import __version__, protocol
 from .backend import Backend
+from .cursor import CursorBoard
 from .errors import InvalidRequest, OfficeError
 from .ipc import RuntimePaths, bind_socket, ensure_runtime_dir, is_same_user
 from .model import AgentSettings
@@ -54,13 +55,23 @@ ENV_IDLE_TIMEOUT = "CB_LIVE_OFFICE_IDLE_TIMEOUT"
 
 @dataclass
 class LastAction:
+    """Status metadata of a session's last tool call (B11): never document text."""
+
     tool: str
-    document: str | None
+    document: str | None  # daemon document id (w1, lo1, ...), never a title or text
     at: float
     result: str  # "ok" or an error code such as CONFLICT_CHANGED
 
+    @property
+    def outcome(self) -> str:
+        """"success", "conflict" (CONFLICT_*) or "error"."""
+        if self.result == "ok":
+            return "success"
+        return "conflict" if self.result.startswith("CONFLICT_") else "error"
+
     def to_dict(self) -> dict[str, Any]:
-        return {"tool": self.tool, "document": self.document, "at": self.at, "result": self.result}
+        return {"tool": self.tool, "document": self.document, "at": self.at,
+                "result": self.result, "outcome": self.outcome}
 
 
 @dataclass
@@ -126,7 +137,8 @@ class Daemon:
     ) -> None:
         self.paths = paths
         self.registry = DocumentRegistry(backends)
-        self.tools = ToolSet(self.registry)
+        self.cursors = CursorBoard()
+        self.tools = ToolSet(self.registry, cursors=self.cursors)
         self.sessions: dict[str, Session] = {}
         self.idle_timeout = idle_timeout  # seconds; 0 = never exit when idle
         self.started_at = time.time()
@@ -138,6 +150,23 @@ class Daemon:
         self._stopped = asyncio.Event()
         self._idle_handle: asyncio.TimerHandle | None = None
 
+    # --- session overview (B11) --------------------------------------------
+
+    def session_overview(self) -> list[dict[str, Any]]:
+        """Connected sessions and their last action; status metadata only."""
+        return [s.to_dict() for s in self.sessions.values()]
+
+    def _sessions_changed(self) -> None:
+        """Push the overview to backends that show it (the Word pane)."""
+        overview = self.session_overview()
+        for backend in self.registry.backends:
+            show = getattr(backend, "show_sessions", None)
+            if show is not None:
+                try:
+                    show(overview)
+                except Exception:  # never fail a tool call or a disconnect for it
+                    log.exception("publishing the session overview failed")
+
     # --- lifecycle ---------------------------------------------------------
 
     async def start(self) -> None:
@@ -148,6 +177,7 @@ class Daemon:
             start = getattr(backend, "start", None)
             if start is not None:
                 await start(self)
+        self._sessions_changed()
         log.info(
             "daemon %s listening on %s (pid %d, idle timeout %s)",
             __version__, self.paths.socket, os.getpid(),
@@ -171,6 +201,7 @@ class Daemon:
 
     async def close(self) -> None:
         self._cancel_idle()
+        await self.cursors.close()
         for backend in self.registry.backends:
             close = getattr(backend, "close", None)
             if close is not None:
@@ -239,7 +270,8 @@ class Daemon:
             "idle_since": self.idle_since,
             "shims": sum(1 for c in self._connections if c.holds),
             "editors": len(self._editors),
-            "sessions": [s.to_dict() for s in self.sessions.values()],
+            "sessions": self.session_overview(),
+            "documents": [d.to_dict() for d in self.registry.documents()],
             "backends": backends,
         }
 
@@ -267,6 +299,7 @@ class Daemon:
             if conn.session is not None:
                 self.sessions.pop(conn.session.id, None)
                 log.info("session %s (%s) disconnected", conn.session.id, conn.session.name)
+                self._sessions_changed()
             self._update_idle()
             writer.close()
             with contextlib.suppress(ConnectionError):
@@ -314,7 +347,7 @@ class Daemon:
                 self._attach(conn)
                 return {"pid": os.getpid(), "version": __version__}
             case "sessions":
-                return [s.to_dict() for s in self.sessions.values()]
+                return self.session_overview()
             case "list_tools":
                 self._require_session(conn)
                 return self.tools.describe()
@@ -341,6 +374,7 @@ class Daemon:
         conn.session = session
         self._attach(conn)
         log.info("session %s (%s) connected", sid, session.name)
+        self._sessions_changed()
         return {
             "session": session.to_dict(),
             "daemon": {"pid": os.getpid(), "version": __version__},
@@ -364,19 +398,39 @@ class Daemon:
         arguments = params.get("arguments") or {}
         if not isinstance(name, str) or not isinstance(arguments, dict):
             raise InvalidRequest("call_tool needs 'name' and object 'arguments'")
-        document = arguments.get("document") if isinstance(arguments.get("document"), str) else None
         try:
             result = await self.tools.call(name, arguments, session.settings)
         except OfficeError as exc:
-            session.last_action = LastAction(name, document, time.time(), str(exc.code))
+            self._record(session, name, self._document_id(name, arguments), str(exc.code))
             raise
         except InvalidRequest:
-            session.last_action = LastAction(name, document, time.time(), protocol.INVALID_REQUEST)
+            self._record(session, name, self._document_id(name, arguments), protocol.INVALID_REQUEST)
             raise
-        if isinstance(result, dict) and isinstance(result.get("document"), str):
-            document = result["document"]
-        session.last_action = LastAction(name, document, time.time(), "ok")
+        document = result.get("document") if isinstance(result, dict) else None
+        if not isinstance(document, str):  # e.g. read's Markdown answer
+            document = self._document_id(name, arguments)
+        self._record(session, name, document, "ok")
         return result
+
+    def _document_id(self, tool: str, arguments: dict[str, Any]) -> str | None:
+        """The daemon id a call meant, if it names an open document.
+
+        Only ids reach the registry: an unknown `document` argument (a title
+        or anything else the agent sent) is recorded as None.
+        """
+        if not self.tools.takes_document(tool):
+            return None
+        wanted = arguments.get("document")
+        try:
+            return self.registry.resolve(wanted if isinstance(wanted, str) else None).id
+        except (OfficeError, InvalidRequest):
+            return None
+
+    def _record(self, session: Session, tool: str, document: str | None, result: str) -> None:
+        if session.id not in self.sessions:  # disconnected while the call ran
+            return
+        session.last_action = LastAction(tool, document, time.time(), result)
+        self._sessions_changed()
 
 
 # --- process entry point -----------------------------------------------------

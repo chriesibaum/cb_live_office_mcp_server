@@ -6,7 +6,7 @@ from cb_live_office_mcp_server.cli import main
 
 @pytest.mark.parametrize(
     "argv, item",
-    [(["status"], "B11"), (["setup"], "C2/C3")],
+    [(["setup"], "C2/C3")],
 )
 def test_pending_commands_say_so(argv, item, capsys):
     assert main(argv) == 2

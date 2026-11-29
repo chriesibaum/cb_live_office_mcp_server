@@ -4,8 +4,10 @@
  * and the daemon unregisters the document (D19). The pane stores nothing in
  * the document: no settings, no auto-open flag, no custom properties.
  */
-import { dispatch, paneInfo } from "./commands.mjs";
+import { dispatch, jumpTo, paneInfo } from "./commands.mjs";
 import { PaneConnection } from "./connection.mjs";
+import { CursorView } from "./cursor.mjs";
+import { SessionsView } from "./sessions.mjs";
 const $ = (id) => document.getElementById(id);
 function log(message) {
     const line = `${new Date().toISOString().slice(11, 19)} ${message}\n`;
@@ -18,7 +20,13 @@ const STATE_TEXT = {
     reloading: "daemon restarted, reloading…",
     rejected: "not connected",
 };
+const cursor = new CursorView({ box: $("cursor"), text: $("cursor-text"), jump: $("jump") });
+const sessions = new SessionsView({ count: $("session-count"), list: $("sessions") });
 function setState(state, detail) {
+    if (state !== "connected") {
+        cursor.clear(); // no daemon, no edit to show
+        sessions.clear();
+    }
     const el = $("state");
     el.textContent = detail ? `${STATE_TEXT[state]}: ${detail}` : STATE_TEXT[state];
     el.className = state === "connected" ? "ok" : state === "rejected" ? "bad" : "wait";
@@ -40,7 +48,14 @@ async function documentState(env) {
     return { title, track_changes };
 }
 function start() {
-    const env = { Word, Office };
+    const env = { Word, Office, ui: cursor };
+    // The only path from the agent cursor to Word: the user's click (§5.2).
+    $("jump").addEventListener("click", () => {
+        const info = cursor.current;
+        if (!info)
+            return;
+        jumpTo(env, info).then((r) => r.selected == null && log("jump: the paragraph is gone"), (e) => log(`jump failed: ${e.message}`));
+    });
     const info = paneInfo(Office);
     $("api").textContent = `Word ${info.version || "?"} · WordApi ${info.api[info.api.length - 1] || "none"}`;
     if (!info.supported) {
@@ -68,6 +83,7 @@ function start() {
             return reply;
         },
         onState: setState,
+        onSessions: (seq, list) => sessions.update(seq, list),
         log,
     });
     conn.start();

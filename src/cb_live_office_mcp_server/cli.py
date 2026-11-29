@@ -16,7 +16,6 @@ from . import __version__
 from .model import DEFAULT_AGENT_LABEL, AgentSettings
 
 _PENDING = {
-    "status": "B11",
     "setup": "C2/C3",
 }
 
@@ -60,7 +59,9 @@ def build_parser() -> argparse.ArgumentParser:
     status.add_argument("--runtime-dir", type=Path, help=argparse.SUPPRESS)
     stop = daemon_sub.add_parser("stop", help="stop the daemon")
     stop.add_argument("--runtime-dir", type=Path, help=argparse.SUPPRESS)
-    sub.add_parser("status", help="show connected editors, documents and agent sessions")
+    overview = sub.add_parser("status", help="show connected editors, documents and agent sessions")
+    overview.add_argument("--json", action="store_true", help="print machine-readable JSON")
+    overview.add_argument("--runtime-dir", type=Path, help=argparse.SUPPRESS)
     sub.add_parser("setup", help="install the certificate, Word add-in and LibreOffice extension")
     # Interim, macOS only, until C2: what a live A5 check needs.
     dev = sub.add_parser(
@@ -83,6 +84,8 @@ def main(argv: list[str] | None = None) -> int:
         return _daemon_run(args.runtime_dir, args.idle_timeout)
     if name == "daemon status":
         return _daemon_status(args.runtime_dir, args.json)
+    if name == "status":
+        return _status(args.runtime_dir, args.json)
     if name == "daemon stop":
         return _daemon_stop(args.runtime_dir)
     if name == "dev-word-setup":
@@ -152,6 +155,31 @@ def _daemon_status(runtime_dir: Path | None, as_json: bool) -> int:
         print(json.dumps({"running": False}) if as_json else "daemon not running")
         return 1
     print(json.dumps({"running": True, **info}) if as_json else control.format_status(info))
+    return 0
+
+
+def _status(runtime_dir: Path | None, as_json: bool) -> int:
+    """Editors, documents and sessions (B11). Exit 0 if the daemon runs, 1 if not; never starts one."""
+    import json
+
+    from . import control
+    from .ipc import runtime_paths
+
+    paths = runtime_paths(runtime_dir)
+    try:
+        info = control.status(paths)
+    except (control.NotRunning, TimeoutError, OSError) as exc:
+        if control.lock_holder(paths) is not None:
+            print(f"daemon holds the lock but does not answer: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps({"running": False}) if as_json else
+              "daemon not running: no editors or agent sessions connected")
+        return 1
+    if as_json:
+        keys = ("backends", "documents", "sessions")
+        print(json.dumps({"running": True, **{k: info.get(k) for k in keys}}))
+    else:
+        print(control.format_overview(info))
     return 0
 
 

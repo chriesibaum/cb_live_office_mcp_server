@@ -34,6 +34,7 @@ import zlib
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from pathlib import Path
+from collections.abc import Sequence
 from typing import Any, Literal, Protocol
 from urllib.parse import parse_qs, urlsplit
 
@@ -42,21 +43,49 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
-from .backend import Content, EditorDocument, EditorEvents, replace_outcome, replace_params
+from .backend import (
+    add_comment_outcome,
+    add_comment_params,
+    require,
+    resolve_comment_outcome,
+    resolve_comment_params,
+    comments_outcome,
+    delete_outcome,
+    insert_outcome,
+    insert_params,
+    para_from_wire,
+    Content,
+    EditorDocument,
+    EditorEvents,
+    replace_outcome,
+    replace_params,
+    replace_selection_outcome,
+    replace_selection_params,
+    paragraph_edit_params,
+    style_outcome,
+    target_outcome,
+    target_params,
+)
 from .certs import CertificateError, CertPaths, ensure_certs
+from .cursor import CursorState
 from .errors import ErrorCode, InvalidRequest, OfficeError
+from .markdown import Block
 from .model import (
     Capability,
     Comment,
-    Editor,
     EditMarker,
+    Editor,
     EditResult,
     Para,
+    ParagraphRangeTarget,
     Paragraphs,
+    ParagraphTarget,
     Selection,
+    SelectionTarget,
     Target,
     TextTarget,
 )
+from .navigation import selection_outcome
 from .registry import CONNECT_HINT
 
 log = logging.getLogger(__name__)
@@ -78,7 +107,21 @@ OPEN_PANE_HINT = CONNECT_HINT[Editor.WORD]
 BUSY_HINT = "Ask the user to close any open dialog in Word, then retry."
 
 WORD_CAPABILITIES_BUILT: frozenset[Capability] = frozenset(
-    {Capability.READ, Capability.REPLACE, Capability.TRACK_CHANGES, Capability.PARAGRAPH_IDS, Capability.SINGLE_UNDO}
+    {
+        Capability.READ,
+        Capability.SELECTION,
+        Capability.REPLACE,
+        Capability.INSERT,
+        Capability.DELETE,
+        Capability.STYLES,
+        Capability.TRACK_CHANGES,
+        Capability.PARAGRAPH_IDS,
+        Capability.SINGLE_UNDO,
+        Capability.COMMENTS,
+        Capability.COMMENT_REPLIES,
+        Capability.COMMENT_RESOLVE,
+        Capability.CURSOR_STATUS,
+    }
 )
 
 _CONTENT_TYPES = {
@@ -166,6 +209,9 @@ class WordBackend:
         self._ids = itertools.count(1)
         self.unavailable: str | None = None  # why the bridge is not listening
         self.unsupported: str | None = None  # last refused Word, until a supported one connects
+        self._sessions: list[dict[str, Any]] = []  # latest session overview (B11)
+        self._sessions_seq = 0  # panes ignore an overview older than the last one shown
+        self._sends: set[asyncio.Task[None]] = set()
 
     # --- lifecycle -----------------------------------------------------------
 
@@ -344,6 +390,7 @@ class WordBackend:
         presence_key = f"word:{key}"
         try:
             await conn.send(json.dumps({"type": "welcome"}))
+            await conn.send(self._sessions_message())
             if self._presence is not None:
                 self._presence.editor_connected(presence_key)
             if self._listener is not None:
@@ -462,14 +509,13 @@ class WordBackend:
     async def get_paragraphs(self, doc: str, start: int = 0, end: int | None = None) -> list[Para]:
         return list((await self.read_paragraphs(doc, start, end)).items)
 
-    async def read_paragraphs(self, doc: str, start: int = 0, end: int | None = None) -> Paragraphs:
+    async def read_paragraphs(
+        self, doc: str, start: int = 0, end: int | None = None, *, formats: bool = False
+    ) -> Paragraphs:
         if start < 0 or (end is not None and end < start):
             raise InvalidRequest(f"bad paragraph interval {start}..{end}")
-        result = await self._call(doc, "get_paragraphs", {"start": start, "end": end})
-        items = tuple(
-            Para.make(p["index"], p["text"], p.get("style") or "", p.get("id") or None)
-            for p in result["paragraphs"]
-        )
+        result = await self._call(doc, "get_paragraphs", {"start": start, "end": end} | ({"formats": True} if formats else {}))
+        items = tuple(para_from_wire(p) for p in result["paragraphs"])
         return Paragraphs(items, int(result["count"]))
 
     async def get_track_changes(self, doc: str) -> bool:
@@ -479,11 +525,11 @@ class WordBackend:
             pane.track_changes = bool(result["track_changes"])
         return bool(result["track_changes"])
 
-    def _not_built(self, what: str, item: str) -> OfficeError:
-        return OfficeError(ErrorCode.UNSUPPORTED, f"the Word backend does not support {what} yet ({item})")
-
     async def get_selection(self, doc: str) -> Selection:
-        raise self._not_built("reading the selection", "B1")
+        return selection_outcome(await self._call(doc, "get_selection"))
+
+    async def resolve_target(self, doc: str, target: ParagraphTarget | ParagraphRangeTarget) -> range:
+        return target_outcome(target, await self._call(doc, "check_target", target_params(target)))
 
     async def replace_range(
         self,
@@ -494,13 +540,17 @@ class WordBackend:
         track: bool = True,
         marker: EditMarker | None = None,
     ) -> EditResult:
-        if not isinstance(target, TextTarget):
+        if isinstance(target, SelectionTarget):
+            outcome = await self._call(doc, "replace_selection", replace_selection_params(new, track, marker))
+            result = replace_selection_outcome(doc, track, outcome)
+        elif isinstance(target, TextTarget):
+            outcome = await self._call(doc, "replace_text", replace_params(target, new, track, marker))
+            result = replace_outcome(doc, target, track, outcome)
+        else:
             raise OfficeError(
                 ErrorCode.UNSUPPORTED,
-                f"the Word backend cannot replace a {target.to_dict()['type']} target yet (B2/B3)",
+                f"the Word backend cannot replace a {target.to_dict()['type']} target",
             )
-        outcome = await self._call(doc, "replace_text", replace_params(target, new, track, marker))
-        result = replace_outcome(doc, target, track, outcome)
         pane = self._panes.get(doc)
         if pane is not None:
             pane.track_changes = result.tracked
@@ -509,26 +559,103 @@ class WordBackend:
     async def insert(
         self,
         doc: str,
-        anchor: Target,
+        anchor: TextTarget | ParagraphTarget,
         where: Literal["before", "after"],
-        new: Content,
+        new: Sequence[Block],
         *,
         track: bool = True,
+        marker: EditMarker | None = None,
     ) -> EditResult:
-        raise self._not_built("inserting paragraphs", "B5")
+        params = insert_params(anchor, where, new, track, marker)
+        result = insert_outcome(doc, anchor, track, await self._call(doc, "insert_paragraphs", params))
+        pane = self._panes.get(doc)
+        if pane is not None:
+            pane.track_changes = result.tracked
+        return result
 
-    async def delete_range(self, doc: str, target: Target, *, track: bool = True) -> EditResult:
-        raise self._not_built("deleting paragraphs", "B6")
+    async def delete_range(
+        self,
+        doc: str,
+        target: ParagraphTarget | ParagraphRangeTarget,
+        *,
+        track: bool = True,
+        marker: EditMarker | None = None,
+    ) -> EditResult:
+        params = paragraph_edit_params(target, track, marker)
+        result = delete_outcome(doc, target, track, await self._call(doc, "delete_paragraphs", params))
+        pane = self._panes.get(doc)
+        if pane is not None:
+            pane.track_changes = result.tracked
+        return result
 
     async def set_style(
-        self, doc: str, target: Target, style: str, *, track: bool = True
+        self,
+        doc: str,
+        target: ParagraphTarget | ParagraphRangeTarget,
+        style: str,
+        *,
+        track: bool = True,
+        marker: EditMarker | None = None,
     ) -> EditResult:
-        raise self._not_built("setting styles", "B6")
+        params = paragraph_edit_params(target, track, marker, style=style)
+        result = style_outcome(doc, target, style, track, await self._call(doc, "set_style", params))
+        pane = self._panes.get(doc)
+        if pane is not None:
+            pane.track_changes = result.tracked
+        return result
+
+    # --- session overview (B11) ------------------------------------------------
+
+    def show_sessions(self, sessions: list[dict[str, Any]]) -> None:
+        """Push the daemon's session overview to every pane (pane DOM only).
+
+        One-way messages, no answer awaited: a hung pane never delays the
+        daemon. Each carries a sequence number, so a late send cannot
+        replace a newer overview.
+        """
+        self._sessions = list(sessions)
+        self._sessions_seq += 1
+        message = self._sessions_message()
+        for pane in list(self._panes.values()):
+            task = asyncio.get_running_loop().create_task(self._send_quietly(pane.conn, message))
+            self._sends.add(task)
+            task.add_done_callback(self._sends.discard)
+
+    def _sessions_message(self) -> str:
+        return json.dumps({"type": "sessions", "seq": self._sessions_seq, "sessions": self._sessions})
+
+    @staticmethod
+    async def _send_quietly(conn: ServerConnection, message: str) -> None:
+        with contextlib.suppress(ConnectionClosed):
+            await conn.send(message)
+
+    async def show_cursor(self, doc: str, cursor: CursorState | None) -> None:
+        # Task pane DOM only; the pane calls no Word API for it (S3, B10).
+        if cursor is None:
+            await self._call(doc, "cursor_clear", timeout=self.info_timeout)
+        else:
+            await self._call(doc, "cursor_show", cursor.to_wire(), timeout=self.info_timeout)
 
     async def list_comments(self, doc: str) -> list[Comment]:
-        raise self._not_built("comments", "B7")
+        return comments_outcome(await self._call(doc, "list_comments"))
 
     async def add_comment(
-        self, doc: str, target: Target, text: str, reply_to: str | None = None
+        self,
+        doc: str,
+        target: Target | None,
+        text: str,
+        reply_to: str | None = None,
+        *,
+        label: str | None = None,
     ) -> Comment:
-        raise self._not_built("comments", "B7")
+        if reply_to is not None:
+            require(self.capabilities(), Capability.COMMENT_REPLIES, self.editor)
+        params = add_comment_params(target, text, reply_to, label)
+        return add_comment_outcome(target, await self._call(doc, "add_comment", params))
+
+    async def resolve_comment(
+        self, doc: str, comment_id: str, resolved: bool = True, *, label: str | None = None
+    ) -> Comment:
+        require(self.capabilities(), Capability.COMMENT_RESOLVE, self.editor)
+        params = resolve_comment_params(comment_id, resolved, label)
+        return resolve_comment_outcome(await self._call(doc, "resolve_comment", params))
