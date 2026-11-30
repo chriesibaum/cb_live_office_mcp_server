@@ -61,6 +61,8 @@ from .backend import (
     replace_params,
     replace_selection_outcome,
     replace_selection_params,
+    set_link_params,
+    set_link_outcome,
     paragraph_edit_params,
     style_outcome,
     target_outcome,
@@ -120,6 +122,7 @@ WORD_CAPABILITIES_BUILT: frozenset[Capability] = frozenset(
         Capability.COMMENTS,
         Capability.COMMENT_REPLIES,
         Capability.COMMENT_RESOLVE,
+        Capability.LINKS,
         Capability.CURSOR_STATUS,
     }
 )
@@ -628,6 +631,23 @@ class WordBackend:
     async def _send_quietly(conn: ServerConnection, message: str) -> None:
         with contextlib.suppress(ConnectionClosed):
             await conn.send(message)
+
+    async def set_link(
+        self,
+        doc: str,
+        target: TextTarget | SelectionTarget,
+        url: str | None,
+        expect_url: str | None = None,
+        *,
+        track: bool = True,
+        marker: EditMarker | None = None,
+    ) -> EditResult:
+        params = set_link_params(target, url, expect_url, track, marker)
+        result = set_link_outcome(doc, target, expect_url, track, await self._call(doc, "set_link", params))
+        pane = self._panes.get(doc)
+        if pane is not None:
+            pane.track_changes = result.tracked
+        return result
 
     async def show_cursor(self, doc: str, cursor: CursorState | None) -> None:
         # Task pane DOM only; the pane calls no Word API for it (S3, B10).

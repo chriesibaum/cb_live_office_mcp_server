@@ -57,6 +57,8 @@ from .backend import (
     replace_params,
     replace_selection_outcome,
     replace_selection_params,
+    set_link_params,
+    set_link_outcome,
     paragraph_edit_params,
     style_outcome,
     target_outcome,
@@ -116,6 +118,7 @@ WRITER_CAPABILITIES_BUILT: frozenset[Capability] = frozenset(
         Capability.COMMENTS,
         Capability.COMMENT_REPLIES,
         Capability.COMMENT_RESOLVE,
+        Capability.LINKS,
         Capability.CURSOR_STATUS,
     }
 )
@@ -518,6 +521,20 @@ class WriterBackend:
     ) -> EditResult:
         params = paragraph_edit_params(target, track, marker, style=style)
         result = style_outcome(doc, target, style, track, await self._call("set_style", {"doc": doc, **params}))
+        return result
+
+    async def set_link(
+        self,
+        doc: str,
+        target: TextTarget | SelectionTarget,
+        url: str | None,
+        expect_url: str | None = None,
+        *,
+        track: bool = True,
+        marker: EditMarker | None = None,
+    ) -> EditResult:
+        params = set_link_params(target, url, expect_url, track, marker)
+        result = set_link_outcome(doc, target, expect_url, track, await self._call("set_link", {"doc": doc, **params}))
         return result
 
     async def show_cursor(self, doc: str, cursor: CursorState | None) -> None:

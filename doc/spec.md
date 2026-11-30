@@ -5,7 +5,7 @@
 | **Status** | Draft v0.4 |
 | **Name** | Chriesibaum's live office MCP server — package `cb_live_office_mcp_server`, CLI `cb-live-office` |
 | **License** | Apache-2.0 |
-| **Last updated** | 2026-11-27 |
+| **Last updated** | 2026-11-30 |
 
 ---
 
@@ -36,6 +36,7 @@ The core idea: there is only one copy of the truth — the document held in memo
 | F12 | Several agent sessions can work at the same time, against the same or different documents, through **one shared daemon** | Must |
 | F14 | **Agent cursor**: while the agent edits, the user can see *where* it is working — without changing the document (§5.2) | Must (v1) |
 | F15 | **Session overview**: the user can see which agent sessions are connected and what each did last — in the status UI only, never in the document | Should |
+| F16 | Agent can **create, change and remove hyperlinks** on document text (§6, Links) | Should |
 
 ### 2.2 Non-functional
 
@@ -146,6 +147,7 @@ class Backend(Protocol):
     async def list_comments(self, doc: str) -> list[Comment]: ...
     async def add_comment(self, doc: str, target: Target | None, text: str, reply_to: str | None = None) -> Comment: ...
     async def resolve_comment(self, doc: str, comment_id: str, resolved: bool = True) -> Comment: ...
+    async def set_link(self, doc: str, target: TextTarget | SelectionTarget, url: str | None, expect_url: str | None = None, *, track: bool = True, marker: EditMarker | None = None) -> EditResult: ...
     def capabilities(self) -> set[str]: ...
 ```
 
@@ -218,6 +220,7 @@ All tools take an optional `document` (daemon id like `w1`/`lo1`, or a unique ti
 | `insert_paragraphs` | Insert Markdown content before/after an anchor (heading, paragraph, or text) |
 | `delete_paragraphs` | Delete one paragraph or a range (with hash check) |
 | `set_style` | Apply a named paragraph style to one paragraph or a range |
+| `set_link` | Add, change or remove a hyperlink on existing text (`url: null` removes it) |
 
 ### Review
 | Tool | Description |
@@ -245,6 +248,8 @@ Replies and resolution (B8, D43): `add_comment` with `reply_to` (a comment or re
 
 Mentions (B9, D44): `wait_for_comments` snapshots the document's comments and replies, then polls `list_comments` every 2 s outside the edit queue until one mentions `@<agent label>` (case-insensitive) that did not when the wait began: a new comment or reply, or one edited to add the mention. The session's own label counts; the agent's own `[<label>]` comments never do. `timeout` in seconds (default 300, at most 3600); a timeout returns `timed_out: true`, not an error. `EDITOR_BUSY` polls are retried; other errors (document closed, editor gone) end the wait.
 
+Links (L1, D50): `read` renders a hyperlink as `[text](url)` and `insert_paragraphs` accepts the same syntax, so new linked text is created by inserting it. `set_link` works on existing text: target `text` (as `replace_text`'s `old`, with `occurrence` and `within_paragraph`) or `selection`, resolved when the edit runs. With a `url`, the target becomes exactly one link (add, or change a link whose text it equals); with `url: null`, every link inside the target is removed and the text stays. A link only partly inside the target gives `UNSUPPORTED`. Optional `expect_url` guards a change or removal: the target must be one link with that URL, else `CONFLICT_CHANGED`. URLs: `http`, `https`, `mailto` or an internal `#bookmark`; any other scheme gives `INVALID_REQUEST`, in `set_link` and in inserted content. A removal that finds no link gives `CONFLICT_NOT_FOUND`. The result has `old_links`, the URLs of the links in the target before. To change only a link's text, use `replace_text` inside it or over all of it; the link is kept (new text takes the link of the first replaced character). Hashes and text targets ignore link markup; in `read`, a `[` that would open a link and a bracket inside link text are escaped, and where a link and `*` formats start or end together, formats go outside (`**[x](u)**`). Tracking, marker and undo as for other edits; an editor that cannot track the link change requires `track=false`, as `set_style` in Writer: in Writer only adding a link to text without one can be tracked. Word, with track changes on, also adds links only (`UNSUPPORTED` otherwise, nothing written); changing or removing needs track changes off (§7).
+
 ### Errors
 Structured errors: `NO_EDITOR_CONNECTED`, `TRACKING_OFF`, `DOCUMENT_NOT_FOUND`, `CONFLICT_NOT_FOUND`, `CONFLICT_CHANGED`, `AMBIGUOUS`, `UNSUPPORTED` (capability missing in this editor/version), `EDITOR_BUSY` (e.g. modal dialog open).
 
@@ -264,6 +269,7 @@ Tested on Word 16.115.2 (WordApi 1.1–1.9) and LibreOffice 26.2.0.3. Evidence: 
 | Comments: read/add | ✅ (WordApi 1.4); author and date assigned by Word (S3) | ✅ Annotation text fields. S2: range comments need a cursor selected start→end (search results raise `no SwTextAttr inserted?`); UNO-inserted comments get **no author and no date**, so the helper fills them from the profile for agent comments (D37). S3: `.uno:InsertAnnotation` makes LO fill author and date itself, at the cost of a temporary selection |
 | Comment replies / resolve | ✅ S3: `Comment.reply()` nests under the thread, author assigned by Word; `resolved` writable and revertible, other comments unaffected | ✅ S2 (26.2): reply via `ParentName` = parent `Name` (stored as `loext:parent-name`); resolve via `Resolved` (stored as `loext:resolved`), tested independently. Replies get no author/date either (S3) |
 | Stable paragraph IDs | ⚠️ S3: `uniqueLocalId` (+ `getParagraphByUniqueLocalId`) survives inserts, deletions and moves before the paragraph, and tracked changes; **follows the paragraph mark**, so after Enter at the end of the paragraph its old id names the new paragraph. Undoing a deletion restores the id. Always verify the hash (D36) | ⚠️ S3: no read-only id (`xml:id` would be written into the document). The in-process helper keeps `SwXParagraph` references as ids. They survive the same cases, including Ctrl+Alt+Up/Down moves, and follow the paragraph mark the same way; lost on cut/paste and on undo of a deletion. B2 (live LO 26.2): with tracking on, Ctrl+Alt+Down is a tracked deletion plus a new paragraph, so the moved paragraph gets a new id. Always verify the hash (D36) |
+| Hyperlinks (L1) | ⚠️ L1 (16.115): links are HYPERLINK fields, read from the OOXML field result. Tracking on: `Range.hyperlink` records only an insertion of the text (a reject deletes it) and `""` removes nothing, so a new link is written by rewriting the plain text inside one field via `insertOoxml` (deletion plus insertion; reject and undo restore). Rewriting linked text keeps the old field around it, so changing or removing is refused. Tracking off: `Range.hyperlink` adds, changes and removes (`""`) | ⚠️ L1 (26.2): `HyperLinkURL` character attribute. **Adding** a link is tracked (Format revision; reject removes it). **Removing** records no revision, and rejecting a **changed** link removes it instead of restoring the old URL: both need `track=false`. Reset (`setPropertyToDefault`) before setting, else undo leaves no link. New text is linked after inserting, once per stretch (linking adjacent runs separately left a Format revision that a reject kept) |
 | One undo step per edit | ✅ per `context.sync()`: all writes in one final sync (S1: edit and comment in separate syncs needed two undos) | ✅ `XUndoManager` undo context (S2) |
 | Agent cursor without document change | ✅ S3: task pane DOM only, no Word API call; **Jump to** selects only on click. Selection, content and formatting (normalized OOXML), `saved`, comments, revisions and undo unchanged | ✅ S3: status bar via `frame.createStatusIndicator()`. Selection, view cursor, content and formatting, modified flag, undo/redo, comments and revisions unchanged |
 | In-document cursor visual without document change | ✅ optional: S3 critique annotations (`insertAnnotations`, WordApi 1.7) showed an underline and passed every hard-rule check in one macOS run; re-verify on Windows before relying on it | ❌ no candidate API → omitted |
@@ -356,3 +362,4 @@ None at the moment. Q1–Q11 and the review issues are resolved (see §13; Q11 �
 | D48 | (C4) `setup --uninstall` lists what setup left, asks once, then removes the launchd agent, stops the daemon, removes the LibreOffice extension (headless ExtensionManager, like install; refused while LibreOffice runs), the `wef` manifest, every cb-live-office CA in the login keychain, the config dir and the log. Failed steps print manual steps and the rest still run; the config dir is kept while a CA remains. The package itself is left to pipx/uv | Undoes every system change setup makes without leaving a trusted CA behind |
 | D49 | (v0.2 gate) Each daemon→helper request carries a `deadline` (epoch seconds, now + call timeout). The helper never starts a request after `deadline − 0.5 s` and drops a main-thread call it gave up on, answering `EDITOR_BUSY` | Live LO 26.2: requests that timed out behind a modal dialog, or queued behind it on the connection, ran when the dialog closed, so an edit reported as `EDITOR_BUSY` still landed |
 | D39 | (B4) `*` runs toggle formats instead of CommonMark's nesting rules; `read` escapes a `*` or `\` only where it would read as markup | Formats from an editor can overlap inside a word, which nested emphasis cannot express; toggles make every read round-trip exactly. Minimal escaping keeps ordinary text (`2 * 3`, `C:\Users`) unchanged in reads |
+| D50 | (L1) One edit tool, `set_link`, for add/change/remove on existing text; creation goes through `[text](url)` in `insert_paragraphs`; only `http`, `https`, `mailto` and `#bookmark` URLs | One tool covers the whole life cycle without a link id the editors do not provide; Markdown keeps `read` and insert round-tripping (D39); other schemes (`file:`, `javascript:`) could run something when the user clicks |

@@ -83,8 +83,10 @@ def test_pane_never_saves_and_talks_only_to_its_origin():
     for path in ADDIN:
         text = path.read_text()
         assert not re.search(r"\.save\(|saveAsync|\.close\(\s*Word\.", text), path.name
-        # The only literal URL is Microsoft's office.js loader, which every Office add-in needs.
-        urls = set(re.findall(r"https?://[^\s\"'`)]+", text))
+        # The only literal URL is Microsoft's office.js loader, which every Office add-in needs;
+        # OOXML namespace names (L1: set_link writes a package) are identifiers, never fetched.
+        urls = {u for u in re.findall(r"https?://[^\s\"'`)]+", text)
+                if not u.startswith(("http://schemas.openxmlformats.org/", "http://schemas.microsoft.com/office/"))}
         assert urls <= {"https://appsforoffice.microsoft.com/lib/1/hosted/office.js"}, (path.name, urls)
     connection = (PKG / "word_addin/connection.mjs").read_text()
     assert "this.deps.checkUrl" in connection and "new this.deps.WebSocket(url)" in connection
@@ -96,5 +98,5 @@ def test_pane_never_saves_and_talks_only_to_its_origin():
 
 async def test_no_tool_saves_or_closes_a_document(daemon):
     names = {t["name"] for t in daemon.tools.describe()}
-    assert len(names) == 15
+    assert len(names) == 16
     assert not {n for n in names if re.search(r"save|close|export|upload|accept|reject|track_changes_on", n)}

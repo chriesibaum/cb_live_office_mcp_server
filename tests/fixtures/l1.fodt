@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- L1 fixture: tracking on, a paragraph with two links, a bold link and a bookmark. -->
+<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+  xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+  xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+  xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"
+  xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0"
+  xmlns:xlink="http://www.w3.org/1999/xlink"
+  office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text">
+ <office:settings>
+  <config:config-item-set config:name="ooo:configuration-settings">
+   <config:config-item config:name="RecordChanges" config:type="boolean">true</config:config-item>
+  </config:config-item-set>
+ </office:settings>
+ <office:automatic-styles>
+  <style:style style:name="B" style:family="text"><style:text-properties fo:font-weight="bold"/></style:style>
+ </office:automatic-styles>
+ <office:body>
+  <office:text>
+   <text:tracked-changes text:track-changes="true"/>
+   <text:h text:outline-level="1"><text:bookmark text:name="top"/>Links</text:h>
+   <text:p>Read <text:a xlink:type="simple" xlink:href="https://example.com/docs">the docs</text:a> and <text:a xlink:type="simple" xlink:href="mailto:help@example.com">mail us</text:a>.</text:p>
+   <text:p>A <text:a xlink:type="simple" xlink:href="https://example.com/b"><text:span text:style-name="B">bold link</text:span></text:a> here.</text:p>
+   <text:p>Plain words to link later.</text:p>
+   <text:p>Last paragraph.</text:p>
+  </office:text>
+ </office:body>
+</office:document>

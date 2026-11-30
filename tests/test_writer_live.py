@@ -17,7 +17,7 @@ import pytest
 
 from cb_live_office_mcp_server import lo_extension, writer
 from cb_live_office_mcp_server.daemon import Daemon
-from cb_live_office_mcp_server.errors import ErrorCode, OfficeError
+from cb_live_office_mcp_server.errors import ErrorCode, InvalidRequest, OfficeError
 from cb_live_office_mcp_server.ipc import RuntimePaths
 from cb_live_office_mcp_server.model import paragraph_hash
 from cb_live_office_mcp_server.writer import WriterBackend
@@ -1182,3 +1182,111 @@ async def test_v02_gate_latency_on_50_pages_in_writer(libreoffice, daemon, tmp_p
         print(f"\nWriter, {pages} paragraphs (50 pages):\n{gate.format_latency(results)}")
     typical = ["read 20 paragraphs", "read section", "find", "replace_text", "add_comment", "insert_paragraphs"]
     assert all(results[op]["median"] < gate.TARGET_MS for op in typical), gate.format_latency(results)
+
+
+# --- L1: links in a real Writer ----------------------------------------------------------------
+
+L1_FIXTURE = FIXTURES / "l1.fodt"
+DOCS = "https://example.com/docs"
+LINKED = "Read [the docs](https://example.com/docs) and [mail us](mailto:help@example.com)."
+
+
+@pytest.fixture
+async def l1_lo(libreoffice, daemon, monkeypatch):
+    monkeypatch.setenv("CB_LIVE_OFFICE_HELPER_TESTING", "1")
+    await asyncio.to_thread(libreoffice.start, L1_FIXTURE)
+    assert await open_documents(daemon)
+    key = daemon.registry.resolve("lo1").key
+    backend = backend_of(daemon)
+
+    async def probe(method, **params):
+        return await backend._call(method, {"doc": key, **params})
+
+    return probe
+
+
+async def md(daemon, start=0, end=None):
+    out = await daemon.tools.call("read", {"document": "lo1", "start": start, "end": end})
+    return [line.split(" | ", 1)[1] for line in out.splitlines()[1:]]
+
+
+async def set_link(daemon, **args):
+    return await daemon.tools.call("set_link", {"document": "lo1", **args})
+
+
+async def test_l1_reads_links_and_inserted_links_read_back_exactly(l1_lo, daemon):
+    assert await md(daemon) == ["# Links", LINKED, "A **[bold link](https://example.com/b)** here.",
+                                "Plain words to link later.", "Last paragraph."]
+    content = f"{LINKED}\nNew [linked **text**](https://x.org/a_(b)), [top](#top)\\n*[c](mailto:c@d.e)* x"
+    before = await l1_lo("test_redlines")
+    r = await daemon.tools.call("insert_paragraphs", {"document": "lo1", "content": content, "text": "Last"})
+    assert r["tracked"] is True
+    assert await md(daemon, 5, 7) == content.split("\n")
+    added = [x for x in await l1_lo("test_redlines") if x not in before]
+    assert [x["type"] for x in added] == ["Insert", "Insert"]  # the paragraphs and the marker; no Format
+    await l1_lo("test_review", accept=False)  # rejecting the insertion removes all of it
+    assert await md(daemon, 3) == ["Plain words to link later.", "Last paragraph."]
+
+
+async def test_l1_tracked_add_is_one_undo_step_and_reject_removes_it(l1_lo, daemon):
+    r = await set_link(daemon, text="words", url="https://n.org/")
+    assert r["old_links"] == [] and r["tracked"] is True
+    assert (await md(daemon, 3, 4)) == ["Plain [words](https://n.org/) to link later."]
+    assert [x["type"] for x in await l1_lo("test_redlines")] == ["Format", "Insert"]  # the link, the marker
+    [marker] = await l1_lo("test_comments")
+    assert marker["name"] == r["marker_comment_id"] and marker["anchor"] == "words"
+    assert (await l1_lo("test_state"))["undo"][0] == "Calvin & Hobbes: set link"
+    await l1_lo("test_undo")
+    assert (await md(daemon, 3, 4)) == ["Plain words to link later."] and await l1_lo("test_comments") == []
+    await set_link(daemon, text="words", url="https://n.org/")
+    await l1_lo("test_review", accept=False)
+    assert (await md(daemon, 3, 4)) == ["Plain words to link later."]
+
+
+async def test_l1_change_and_remove_need_track_false_and_undo_restores(l1_lo, daemon):
+    before = await l1_lo("test_state")
+    for args in ({"text": "the docs", "url": "https://n.org/"}, {"text": "mail us", "url": None}):
+        err = await office_error(set_link(daemon, **args))
+        assert err.code is ErrorCode.UNSUPPORTED and "track=false" in err.hint
+    assert (await l1_lo("test_state"))["undo"] == before["undo"] and await md(daemon, 1, 2) == [LINKED]
+    r = await set_link(daemon, text="the docs", url="https://n.org/", expect_url=DOCS, track=False)
+    assert r["old_links"] == [DOCS] and r["tracked"] is False
+    assert (await md(daemon, 1, 2))[0].startswith("Read [the docs](https://n.org/) and")
+    await l1_lo("test_undo")
+    assert await md(daemon, 1, 2) == [LINKED]  # the old URL is back
+    r = await set_link(daemon, text="Read the docs and mail us.", url=None, track=False)
+    assert r["old_links"] == [DOCS, "mailto:help@example.com"]
+    assert await md(daemon, 1, 2) == ["Read the docs and mail us."]
+    await l1_lo("test_undo")
+    assert await md(daemon, 1, 2) == [LINKED]
+
+
+async def test_l1_refusals_write_nothing(l1_lo, daemon):
+    before = await l1_lo("test_state")
+    for args, code in [
+        ({"text": "the docs", "url": "#top", "expect_url": "https://other/", "track": False}, ErrorCode.CONFLICT_CHANGED),
+        ({"text": "docs", "url": "#top", "track": False}, ErrorCode.UNSUPPORTED),  # partly covered
+        ({"text": "Plain", "url": None, "track": False}, ErrorCode.CONFLICT_NOT_FOUND),
+    ]:
+        assert (await office_error(set_link(daemon, **args))).code is code, args
+    for url in ("file:///etc/passwd", "javascript:alert(1)"):
+        with pytest.raises(InvalidRequest):
+            await set_link(daemon, text="words", url=url)
+    assert (await l1_lo("test_state"))["undo"] == before["undo"] and await l1_lo("test_comments") == []
+
+
+async def test_l1_replace_text_inside_or_over_a_link_keeps_it(l1_lo, daemon):
+    await daemon.tools.call("replace_text", {"document": "lo1", "old": "docs", "new": "manual"})
+    await daemon.tools.call("replace_text", {"document": "lo1", "old": "mail us", "new": "write"})
+    await daemon.tools.call("replace_text", {"document": "lo1", "old": "bold link", "new": "strong"})
+    assert await md(daemon, 1, 3) == ["Read [the manual](https://example.com/docs) and [write](mailto:help@example.com).",
+                                      "A **[strong](https://example.com/b)** here."]
+    assert {x["type"] for x in await l1_lo("test_redlines")} == {"Delete", "Insert"}
+    await l1_lo("test_review", accept=False)
+    assert await md(daemon, 1, 3) == [LINKED, "A **[bold link](https://example.com/b)** here."]
+
+
+async def test_l1_selection_target(l1_lo, daemon):
+    await l1_lo("test_select", paragraph=3, start=6, end=11)  # "words"
+    r = await set_link(daemon, selection=True, url="#top")
+    assert r["old_text"] == "words" and (await md(daemon, 3, 4)) == ["Plain [words](#top) to link later."]

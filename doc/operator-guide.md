@@ -18,7 +18,7 @@ Perpetual Office (2019/2021/2024), Word on the web and LibreOffice Online are no
 1. `pipx install cb_live_office_mcp_server` (or `uv tool install cb_live_office_mcp_server`).
 2. `cb-live-office setup`. It asks before each change: it trusts the localhost certificate in the login keychain, sideloads the Word add-in, installs the LibreOffice extension and adds a login item that keeps the daemon running.
 3. Register with the agent: `claude mcp add -s user cb-live-office -- cb-live-office serve`.
-4. Word: restart Word, open a document, then click **CB Live Office** on the Home tab. If the button is missing the first time, choose **Home › Add-ins › More Add-ins › My Add-ins › Developer Add-ins › CB Live Office** once. Each document needs its own open pane.
+4. Word: restart Word, open a document, then choose **Home › Add-ins › More Add-ins › My Add-ins › Developer Add-ins › CB Live Office**. After that, until Word quits, the **CB Live Office** button on the Home tab opens the pane in other documents. Each document needs its own open pane.
 5. LibreOffice: restart it once, then open documents normally.
 
 `cb-live-office status` shows connected editors, documents and agent sessions. `cb-live-office setup --uninstall` removes everything setup added.
@@ -54,6 +54,7 @@ Environment: `CB_LIVE_OFFICE_AGENT_LABEL`, `CB_LIVE_OFFICE_MARK_EDITS`, `CB_LIVE
 | `insert_paragraphs` | Insert Markdown paragraphs before/after an anchor. |
 | `delete_paragraphs` | Delete paragraphs, checked by hash. |
 | `set_style` | Apply a paragraph style. |
+| `set_link` | Add, change or remove a link on existing text. With tracking on, only adding a link. |
 | `list_comments` | Comments and replies. |
 | `add_comment` | Comment on text or a paragraph, or reply in a thread. |
 | `resolve_comment` | Resolve or reopen a comment. |

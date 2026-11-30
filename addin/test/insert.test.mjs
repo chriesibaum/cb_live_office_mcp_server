@@ -93,12 +93,20 @@ function fakeWord(specs, { mode = "TrackAll" } = {}) {
       const prev = this.runs[this.runs.length - 1];
       const run = { text, bold: prev ? prev.bold : false, italic: prev ? prev.italic : false }; // Word extends formats
       this.runs.push(run);
-      return { font: { set bold(v) { write(`bold=${v}`); run.bold = v; }, set italic(v) { write(`italic=${v}`); run.italic = v; } } };
+      const runs = [run];
+      const rangeOf = (rs) => ({
+        font: { set bold(v) { write(`bold=${v}`); run.bold = v; }, set italic(v) { write(`italic=${v}`); run.italic = v; } },
+        set hyperlink(url) { write(`hyperlink=${url}:${rs.map((x) => x.text).join("")}`); rs.forEach((x) => { x.link = url; }); },
+        expandTo(other) { return rangeOf([...rs, ...other.runs]); },
+        runs: rs,
+      });
+      return rangeOf(runs);
     }
     getRange(part) {
       const p = this;
       return {
         para: p,
+        getHyperlinkRanges() { return { items: [], load() {} }; },
         expandTo(other) {
           return {
             insertComment(text) {
@@ -244,6 +252,19 @@ test("a plain run after a bold one switches bold off; line breaks become \\v", a
   ] });
   assert.deepEqual(Word.items[1].runs, [{ text: "x", bold: true, italic: false }, { text: "y\vz", bold: false, italic: false }]);
   assert.ok(!Word.state.writes.some((w) => w.op === "insertComment"));
+});
+
+test("neighbouring runs with one link get one hyperlink, in the final sync (L1)", async () => {
+  const Word = fakeWord(["A"]);
+  await insert(Word, { anchor: { type: "text", text: "A" }, where: "after", blocks: [
+    block("New linked text, top.", { runs: [
+      { text: "New ", bold: false, italic: false }, { text: "linked ", bold: false, italic: false, link: "https://x.org/" },
+      { text: "text", bold: true, italic: false, link: "https://x.org/" }, { text: ", ", bold: false, italic: false },
+      { text: "top", bold: false, italic: false, link: "#top" }, { text: ".", bold: false, italic: false }] }),
+  ] });
+  onlyFinalSync(Word.state);
+  assert.deepEqual(Word.state.writes.filter((w) => w.op.startsWith("hyperlink")).map((w) => w.op),
+    ["hyperlink=https://x.org/:linked text", "hyperlink=#top:top"]);
 });
 
 test("refusals write nothing", async () => {

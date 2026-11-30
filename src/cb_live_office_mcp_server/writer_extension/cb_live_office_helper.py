@@ -53,6 +53,10 @@ text inside one undo context. Reads with `formats` add list membership
 relative to the paragraph style, so a bold heading reads as plain heading
 text).
 
+`set_link` (L1) resolves its target like replace_text or replace_selection
+and sets or clears the `HyperLinkURL` character attribute over it in one
+undo context; reads with `formats` report each run's link.
+
 `cursor_show`/`cursor_clear` (B10) put the agent cursor into the document
 frame's status bar (`XStatusIndicator`) and change nothing in the document.
 When the last daemon connection closes, the helper clears every indicator.
@@ -117,6 +121,10 @@ BOLD = 150.0  # com.sun.star.awt.FontWeight.BOLD
 NUMBER_NONE, CHAR_SPECIAL, BITMAP = 5, 6, 8
 BULLET_LIST, NUMBER_LIST = "List 1", "Numbering 123"  # LibreOffice's own list styles (programmatic names)
 DEFAULT_BODY_STYLE = "Standard"
+# Live LO 26.2 (L1): removing a link records no revision, and rejecting a changed link's Format
+# revision removes the link instead of restoring the old URL. Adding a link is tracked correctly.
+LINK_CHANGE_UNTRACKED = ("LibreOffice records no revision for removing a link, and rejecting a changed link "
+                         "removes it instead of restoring the old URL")
 _WEIGHTS = ("CharWeight", "CharWeightAsian", "CharWeightComplex")
 _POSTURES = ("CharPosture", "CharPostureAsian", "CharPostureComplex")
 _SLANTED = frozenset({"ITALIC", "OBLIQUE"})
@@ -251,6 +259,83 @@ def select_match(matches, occurrence=None):
     return matches[0] if len(matches) == 1 else None
 
 
+_LINK_SCHEMES = ("http:", "https:", "mailto:")
+
+
+def link_url(value):
+    """A link URL from the daemon (already checked there, model.check_url): None or an allowed URL."""
+    if value is None:
+        return None
+    if (not isinstance(value, str) or not value or any(c.isspace() for c in value)
+            or not (value.startswith("#") or value.lower().startswith(_LINK_SCHEMES))):
+        raise RpcError(-32602, "bad link URL", "BAD_REQUEST")
+    return value
+
+
+def plan_link(links, start, end, url, expect_url):
+    """= model.plan_link: the links inside characters start..end, or a refusal answer."""
+    inside = []
+    for k in range(start, end):
+        if links[k] and (k == start or links[k - 1] != links[k]):
+            inside.append(links[k])
+    crosses = bool((start > 0 and links[start] and links[start - 1] == links[start])
+                   or (end < len(links) and links[end - 1] and links[end] == links[end - 1]))
+    if expect_url is not None and (crosses or any(links[k] != expect_url for k in range(start, end))):
+        return {"status": "changed", "current": inside}
+    if crosses:
+        return {"status": "partial"}
+    if url is None and not inside:
+        return {"status": "no_link"}
+    return inside
+
+
+def segment_links(segments):
+    """The link URL (or None) of each visible character, from `portion_segments`."""
+    out = []
+    for kind, a, b, portion in segments:
+        if b > a:
+            out.extend([_link_of(portion) if kind == "text" else None] * (b - a))
+    return out
+
+
+def _link_of(portion_or_cursor):
+    """Its `HyperLinkURL`, or None (no link, or no character properties)."""
+    try:
+        return portion_or_cursor.HyperLinkURL or None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _range_links(cursor):
+    """The links (None = unlinked text) of the text portions in a cursor's range."""
+    out = set()
+    enum = cursor.createEnumeration()
+    while enum.hasMoreElements():
+        p = enum.nextElement()
+        if not p.supportsService("com.sun.star.text.Paragraph"):
+            continue
+        portions = p.createEnumeration()
+        while portions.hasMoreElements():
+            portion = portions.nextElement()
+            if portion.TextPortionType == "Text" and portion.getString():
+                out.add(_link_of(portion))
+    return out
+
+
+def _make_link(cursor, link):
+    """Make the text in `cursor` link to `link` (None: no link), writing only if it differs.
+
+    Reset first: overwriting a link's HyperLinkURL directly undoes to no link
+    at all (live LO 26.2). A reset records no revision; setting a link records
+    a Format revision when tracking is on.
+    """
+    if _range_links(cursor) == {link}:
+        return
+    cursor.setPropertyToDefault("HyperLinkURL")
+    if link:
+        cursor.setPropertyValue("HyperLinkURL", link)
+
+
 def check_blocks(blocks):
     """Validate insert_paragraphs blocks ({text, level, list, runs}); BAD_REQUEST if malformed."""
     if not isinstance(blocks, list) or not blocks:
@@ -272,7 +357,7 @@ def check_blocks(blocks):
         for r in b.get("runs") or []:
             if not isinstance(r, dict) or not isinstance(r.get("text"), str):
                 raise RpcError(-32602, "bad run", "BAD_REQUEST")
-            runs.append((r["text"], bool(r.get("bold")), bool(r.get("italic"))))
+            runs.append((r["text"], bool(r.get("bold")), bool(r.get("italic")), link_url(r.get("link"))))
         if "".join(r[0] for r in runs) != b["text"]:
             raise RpcError(-32602, "runs do not add up to the block text", "BAD_REQUEST")
         if any(c in _BREAKS and c not in _LINE_BREAKS for c in b["text"]):
@@ -627,7 +712,7 @@ class Uno:
             if info is not None:
                 out["list"] = info
             runs = self.runs(paragraph, formats, self.depth(paragraph))
-            if any(r["bold"] or r["italic"] for r in runs):
+            if any(r["bold"] or r["italic"] or r.get("link") for r in runs):
                 out["runs"] = runs
         return out
 
@@ -670,7 +755,8 @@ class Uno:
         """The visible text as runs, bold/italic *relative to the paragraph style* (`base`).
 
         Bold text in a bold heading style is plain heading text; a character
-        style such as Strong Emphasis counts, since it shows as bold.
+        style such as Strong Emphasis counts, since it shows as bold. A run in a
+        hyperlink has its `HyperLinkURL` as `link` (L1).
         """
         style_bold, style_italic = base(paragraph.ParaStyleName or "") if base else (False, False)
         out, deleting = [], depth
@@ -685,15 +771,20 @@ class Uno:
             if kind not in _VISIBLE_PORTIONS or deleting > 0:
                 continue
             bold = italic = False
+            link = None
             if kind == "Text":
                 try:
                     bold = not style_bold and float(portion.CharWeight) >= BOLD
                     italic = not style_italic and portion.CharPosture.value in _SLANTED
                 except Exception:  # noqa: BLE001  (a portion without character properties)
                     bold = italic = False
+                link = _link_of(portion)
             text = portion.getString()
             if text:
-                out.append({"text": text, "bold": bold, "italic": italic})
+                run = {"text": text, "bold": bold, "italic": italic}
+                if link:
+                    run["link"] = link
+                out.append(run)
         return out
 
     def range_visible_text(self, cursor):
@@ -746,6 +837,7 @@ class Methods:
             "insert_paragraphs": self.insert_paragraphs,
             "delete_paragraphs": self.delete_paragraphs,
             "set_style": self.set_style,
+            "set_link": self.set_link,
             "list_comments": self.list_comments,
             "add_comment": self.add_comment,
             "resolve_comment": self.resolve_comment,
@@ -873,6 +965,11 @@ class Methods:
     def _write_replacement(self, doc, para, index, pid, old, old_text, new, marker, undo_title):
         """Replace cursor `old` with `new` (+ marker comment) as one undo step; the "ok" answer."""
         text = para.getText()
+        # The new text gets the link of the first replaced character (L1), as in the fake
+        # and Word: LibreOffice grows a link only over text inserted strictly inside it.
+        probe = text.createTextCursorByRange(old.getStart())
+        probe.goRight(1, True)
+        link = _link_of(probe)
         undo = doc.getUndoManager()
         undo.enterUndoContext(undo_title)
         try:
@@ -888,6 +985,7 @@ class Methods:
             if new:
                 text.insertString(cur, new, False)
                 cur.goLeft(len(new), True)  # selects the new text
+                _make_link(cur, link)
             if marker is not None:
                 ann = self.office.insert_comment(doc, cur, marker, absorb=bool(new))
         finally:
@@ -915,6 +1013,24 @@ class Methods:
         new, marker, label = _edit_params(params)
         if params.get("track", True) is not False and not doc.RecordChanges:
             return {"status": "tracking_off"}
+        found = self._selected(doc)
+        if isinstance(found, dict):
+            return found
+        paras, first, start, old_text, located = found
+        para = paras[first]
+        old = _cursor(para, located)
+        if old.getString() != old_text:
+            return {"status": "unmappable", "reason": "LibreOffice's text differs from the shown text here"}
+        ids = self.office.paragraph_ids(doc, paras)
+        return self._write_replacement(doc, para, first, ids[first], old, old_text, new, marker,
+                                       f"{label}: replace selection" if label else "Replace selection")
+
+    def _selected(self, doc):
+        """The selection as (paras, paragraph, visible start, visible text, located), or a refusal answer.
+
+        Within one paragraph; a selection that ends at the start of the next
+        paragraph ends at the end of its own (B3).
+        """
         try:
             sel = doc.getCurrentController().getSelection()
         except Exception:  # noqa: BLE001  (no view)
@@ -952,12 +1068,90 @@ class Methods:
         located = locate(portion_segments(para, self.office.depth(para)), start, start + len(old_text))
         if isinstance(located, str):
             return {"status": "unmappable", "reason": located.replace("the text", "the selection")}
-        old = _cursor(para, located)
-        if old.getString() != old_text:
+        return paras, first, start, old_text, located
+
+    def set_link(self, params):
+        """L1: make the target one link, or remove the links in it, as one undo step.
+
+        Answers per backend.set_link_outcome. The target resolves here, on the
+        main thread, like replace_text (text) or replace_selection (selection);
+        `plan_link` checks the links around it before anything is written. Only
+        adding a link to text without one can be tracked (LINK_CHANGE_UNTRACKED).
+        """
+        doc = self.office.find(_str(params, "doc"))
+        url = link_url(params.get("url"))
+        expect = params.get("expect_url")
+        if expect is not None and (not isinstance(expect, str) or not expect):
+            raise RpcError(-32602, "'expect_url' must be a non-empty string or null", "BAD_REQUEST")
+        marker = params.get("marker")
+        if marker is not None and (not isinstance(marker, str) or not marker):
+            raise RpcError(-32602, "'marker' must be a non-empty string or null", "BAD_REQUEST")
+        label = params.get("label") if isinstance(params.get("label"), str) else None
+        target = params.get("target")
+        if not isinstance(target, dict) or target.get("type") not in ("text", "selection"):
+            raise RpcError(-32602, "'target' must be a text or selection target", "BAD_REQUEST")
+        track = params.get("track", True) is not False
+        if track and not doc.RecordChanges:
+            return {"status": "tracking_off"}
+
+        if target["type"] == "text":
+            needle = _str(target, "text")
+            paras = self.office.body_paragraphs(doc)
+            texts = [self.office.text_of(p) for p in paras]
+            matches = find_text(texts, needle, _opt_int(target, "within_paragraph", 0))
+            chosen = select_match(matches, _opt_int(target, "occurrence", 1))
+            if chosen is None:
+                return {"status": "no_match", "matches": [list(m) for m in matches]}
+            index, start, end = chosen
+            old_text = needle
+        else:
+            found = self._selected(doc)
+            if isinstance(found, dict):
+                return found
+            paras, index, start, old_text, _ = found
+            end = start + len(old_text)
+        para = paras[index]
+        segments = portion_segments(para, self.office.depth(para))
+        located = locate(segments, start, end)
+        if isinstance(located, str):
+            return {"status": "unmappable", "reason": located}
+        links = segment_links(segments)
+        if len(links) != len(self.office.text_of(para)):
+            return {"status": "unmappable", "reason": "LibreOffice's text differs from the shown text here"}
+        plan = plan_link(links, start, end, url, expect)
+        if isinstance(plan, dict):
+            return plan
+        replaces = url is None or bool(plan)  # removes or replaces existing links: not trackable here
+        if track and replaces:
+            return {"status": "untracked", "reason": LINK_CHANGE_UNTRACKED}
+        span = _cursor(para, located)
+        if span.getString() != old_text:
             return {"status": "unmappable", "reason": "LibreOffice's text differs from the shown text here"}
         ids = self.office.paragraph_ids(doc, paras)
-        return self._write_replacement(doc, para, first, ids[first], old, old_text, new, marker,
-                                       f"{label}: replace selection" if label else "Replace selection")
+        undo = doc.getUndoManager()
+        undo.enterUndoContext(f"{label}: set link" if label else "Set link")
+        try:
+            _make_link(span, url)
+            ann = None
+            if marker is not None:
+                ann = self.office.insert_comment(doc, _cursor(para, located), marker, absorb=True)
+        finally:
+            undo.leaveUndoContext()
+        paras = self.office.body_paragraphs(doc)
+        para = paras[index]
+        return {
+            "status": "ok",
+            "paragraph": index,
+            "old_text": old_text,
+            "text": self.office.text_of(para),
+            "style": para.ParaStyleName or "",
+            "level": self.office.outline_level(para),
+            "id": ids[index],
+            "runs": self.office.runs(para, self.office.style_base(doc), self.office.depth(para)),
+            "tracked": bool(doc.RecordChanges) and not replaces,
+            "old_links": plan,
+            "marker_id": (ann.Name or None) if ann is not None else None,
+        }
 
     def insert_paragraphs(self, params):
         """B5: insert blocks before/after an anchor paragraph as one undo step; answers per backend.insert_outcome."""
@@ -1039,8 +1233,9 @@ class Methods:
                 if style not in bases:
                     own = family.getByName(style)
                     bases[style] = {prop: own.getPropertyValue(prop) for prop in _WEIGHTS + _POSTURES}
-                for run_text, bold, italic in b["runs"]:
+                for run_text, bold, italic, _ in b["runs"]:
                     self._insert_run(text, cur, run_text, bold, italic, bases[style])
+                self._link_runs(text, cur, b["runs"])
             ann = None
             if marker is not None:
                 paras = self.office.body_paragraphs(doc)
@@ -1098,6 +1293,30 @@ class Methods:
             for prop in _POSTURES:
                 cur.setPropertyValue(prop, uno.Enum("com.sun.star.awt.FontSlant", "ITALIC") if italic else base[prop])
             text.insertString(cur, piece, False)
+
+    @staticmethod
+    def _link_runs(text, cur, runs):
+        """Make the links of a block just written in `cur`'s paragraph (L1).
+
+        A link cannot be set on the collapsed cursor before inserting, as bold
+        can, so each stretch of runs with one link is linked afterwards, in one
+        write. Live LO 26.2, tracking on: linking two adjacent runs separately
+        turned the first one's insertion into a Format revision, which a reject
+        then left in the document. Each break character is one character.
+        """
+        pos, spans = 0, []
+        for run_text, _, _, link in runs:
+            if link and spans and spans[-1][2] == link and spans[-1][1] == pos:
+                spans[-1][1] = pos + len(run_text)
+            elif link:
+                spans.append([pos, pos + len(run_text), link])
+            pos += len(run_text)
+        for start, end, link in spans:
+            span = text.createTextCursorByRange(cur.getStart())
+            span.gotoStartOfParagraph(False)
+            span.goRight(start, False)
+            span.goRight(end - start, True)
+            _make_link(span, link)
 
     def _paragraph_edit(self, params):
         """B6: (doc, paras, first, last, marker, label) of a checked paragraph edit, or a refusal answer.

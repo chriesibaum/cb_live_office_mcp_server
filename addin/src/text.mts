@@ -183,6 +183,7 @@ export interface Run {
   text: string;
   bold: boolean;
   italic: boolean;
+  link?: string; // the hyperlink's URL (L1); absent = not a link
 }
 
 export type ListKind = "bullet" | "number";
@@ -215,34 +216,212 @@ function toggle(rPr: string, tag: string): boolean {
   return !val || !["0", "false", "off"].includes(val[1]);
 }
 
+/** Relationship id -> target of the package's hyperlink relationships (unescaped). */
+function relationships(xml: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const re = /<(?:\w+:)?Relationship\b([^>]*)>/g;
+  for (let m = re.exec(xml); m; m = re.exec(xml)) {
+    const id = /\bId="([^"]*)"/.exec(m[1]);
+    const target = /\bTarget="([^"]*)"/.exec(m[1]);
+    if (id && target && /\/hyperlink"/.test(m[1])) out.set(id[1], unescapeXml(target[1]));
+  }
+  return out;
+}
+
+function attr(attrs: string, name: string): string | null {
+  const m = new RegExp(`\\b${name}="([^"]*)"`).exec(attrs);
+  return m ? unescapeXml(m[1]) : null;
+}
+
+function joinLink(url: string | null, anchor: string | null): string | null {
+  if (anchor) return `${url ?? ""}#${anchor}`;
+  return url || null;
+}
+
+/** The URL of a HYPERLINK field's instruction (`HYPERLINK "url" \l "anchor"`), else null. */
+export function hyperlinkField(instr: string): string | null {
+  const m = /^\s*HYPERLINK\b([\s\S]*)$/i.exec(instr);
+  if (!m) return null;
+  const args = m[1].match(/\\[a-zA-Z]|"[^"]*"|[^\s"]+/g) ?? [];
+  let url: string | null = null;
+  let anchor: string | null = null;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a.startsWith("\\")) {
+      const value = args[i + 1] && !args[i + 1].startsWith("\\") ? args[++i].replace(/^"|"$/g, "") : null;
+      if (a.toLowerCase() === "\\l") anchor = value;
+    } else if (url === null) {
+      url = a.replace(/^"|"$/g, "");
+    }
+  }
+  return joinLink(url, anchor);
+}
+
 /** The runs of the first paragraph in `xml` (a Paragraph.getOoxml() package), or null if it holds none.
  *
  * Old properties of a tracked format change (w:rPrChange) are ignored.
  * Text comes from w:t (tracked deletions are w:delText, so they drop out),
  * w:tab (\t) and w:br/w:cr (\v, as in Paragraph.text). The caller checks
- * that the runs add up to the visible text and otherwise reports none. */
+ * that the runs add up to the visible text and otherwise reports none.
+ * Links (L1): runs inside w:hyperlink (r:id from the package's relationships,
+ * w:anchor as #anchor) and the result of a HYPERLINK field, simple or complex;
+ * field codes are skipped. A field whose begin is a tracked deletion links nothing: live Word
+ * 16.115 puts the plain text of a tracked link removal inside the deleted field's result. */
 export function runsFromOoxml(xml: string): Run[] | null {
+  const raw = rawRunsFromOoxml(xml);
+  return raw && raw.map(({ rPr: _, ...run }) => run);
+}
+
+/** A run with its current run properties (w:rPr content, without w:rPrChange), for rewriting it. */
+export interface RawRun extends Run {
+  rPr: string;
+}
+
+/** runsFromOoxml, keeping each run's w:rPr content. */
+export function rawRunsFromOoxml(xml: string): RawRun[] | null {
   const p = /<w:p[\s>][\s\S]*?<\/w:p>/.exec(xml);
   if (!p) return null;
-  const out: Run[] = [];
-  const runRe = /<w:r(?:\s[^>]*)?>([\s\S]*?)<\/w:r>/g;
-  for (let m = runRe.exec(p[0]); m; m = runRe.exec(p[0])) {
+  const rels = relationships(xml);
+  const out: RawRun[] = [];
+  const links: (string | null)[] = []; // open w:hyperlink and w:fldSimple elements, innermost last
+  const fields: { instr: string; result: boolean; deleted: boolean }[] = []; // open complex fields
+  let deleting = 0; // open w:del elements: a field whose begin is deleted links nothing
+  const tokRe =
+    /<w:hyperlink\b([^>]*?)(\/?)>|<\/w:hyperlink>|<w:fldSimple\b([^>]*?)(\/?)>|<\/w:fldSimple>|<w:del\b[^>]*?(\/?)>|<\/w:del>|<w:r(?:\s[^>]*)?>([\s\S]*?)<\/w:r>/g;
+  for (let m = tokRe.exec(p[0]); m; m = tokRe.exec(p[0])) {
+    const tok = m[0];
+    if (tok.startsWith("<w:del")) {
+      if (!m[5]) deleting++;
+      continue;
+    }
+    if (tok === "</w:del>") {
+      deleting = Math.max(0, deleting - 1);
+      continue;
+    }
+    if (tok.startsWith("<w:hyperlink")) {
+      if (!m[2]) links.push(joinLink(rels.get(attr(m[1], "r:id") ?? "") ?? null, attr(m[1], "w:anchor")));
+      continue;
+    }
+    if (tok.startsWith("<w:fldSimple")) {
+      if (!m[4]) links.push(hyperlinkField(attr(m[3], "w:instr") ?? ""));
+      continue;
+    }
+    if (tok === "</w:hyperlink>" || tok === "</w:fldSimple>") {
+      links.pop();
+      continue;
+    }
     // A tracked format change keeps the *old* properties in w:rPrChange inside w:rPr (live Word
     // 16.115: switching bold off after a bold run); only the current ones count.
-    const inner = m[1].replace(/<w:rPrChange[\s>][\s\S]*?<\/w:rPrChange>/g, "");
+    const inner = m[6].replace(/<w:rPrChange[\s>][\s\S]*?<\/w:rPrChange>/g, "");
     const rPr = /<w:rPr>([\s\S]*?)<\/w:rPr>/.exec(inner);
     const bold = rPr ? toggle(rPr[1], "b") : false;
     const italic = rPr ? toggle(rPr[1], "i") : false;
     let text = "";
-    const partRe = /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:t(?:\s[^>]*)?\/>|<w:(tab|br|cr)(?:\s[^>]*)?\/>/g;
+    const partRe =
+      /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:t(?:\s[^>]*)?\/>|<w:(tab|br|cr)(?:\s[^>]*)?\/>|<w:fldChar\b[^>]*w:fldCharType="(\w+)"[^>]*>|<w:instrText(?:\s[^>]*)?>([\s\S]*?)<\/w:instrText>/g;
+    const flush = () => {
+      if (!text) return;
+      if (!fields.some((f) => !f.result)) { // inside a field's code: not shown
+        const link = [...links].reverse().find((l) => l)
+          ?? [...fields].reverse().filter((f) => !f.deleted).map((f) => hyperlinkField(f.instr)).find((l) => l);
+        const props = rPr ? rPr[1] : "";
+        out.push(link ? { text, bold, italic, link, rPr: props } : { text, bold, italic, rPr: props });
+      }
+      text = "";
+    };
     for (let q = partRe.exec(inner); q; q = partRe.exec(inner)) {
       if (q[1] !== undefined) text += unescapeXml(q[1]);
       else if (q[2] === "tab") text += "\t";
       else if (q[2] === "br" || q[2] === "cr") text += "\v";
+      else if (q[3] !== undefined) {
+        flush();
+        if (q[3] === "begin") fields.push({ instr: "", result: false, deleted: deleting > 0 });
+        else if (q[3] === "separate" && fields.length) fields[fields.length - 1].result = true;
+        else if (q[3] === "end") fields.pop();
+      } else if (q[4] !== undefined && fields.length) {
+        fields[fields.length - 1].instr += unescapeXml(q[4]);
+      }
     }
-    if (text) out.push({ text, bold, italic });
+    flush();
   }
   return out;
+}
+
+/** The link (or null) of each character of `runs`. */
+export function charLinks(runs: readonly Run[]): (string | null)[] {
+  return runs.flatMap((r) => Array.from({ length: r.text.length }, () => r.link ?? null));
+}
+
+/** = model.plan_link: the links inside characters start..end, or a refusal answer. */
+const escXml = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+/** The HYPERLINK field instruction for `url` (L1): `#name` -> `\l "name"`; `"` in a URL percent-encoded. */
+export function hyperlinkInstr(url: string): string {
+  const q = (t: string) => `"${t.replace(/"/g, "%22")}"`;
+  return url.startsWith("#") ? ` HYPERLINK \\l ${q(url.slice(1))} ` : ` HYPERLINK ${q(url)} `;
+}
+
+const HYPERLINK_STYLE = /<w:rStyle\s+w:val="Hyperlink"\s*\/>/g;
+
+/** An OOXML package holding characters start..end of `runs` as one paragraph's inline content:
+ * each run's own properties, inside one HYPERLINK field to `url`, or outside any link (null).
+ * Linked text gets Word's Hyperlink character style unless it has a character style already;
+ * unlinked text loses that style. */
+export function linkOoxml(runs: readonly RawRun[], start: number, end: number, url: string | null): string {
+  const pieces: { text: string; rPr: string }[] = [];
+  let pos = 0;
+  for (const r of runs) {
+    const a = Math.max(start, pos);
+    const b = Math.min(end, pos + r.text.length);
+    if (a < b) {
+      let rPr = r.rPr.replace(HYPERLINK_STYLE, "");
+      if (url && !/<w:rStyle\b/.test(rPr)) rPr = `<w:rStyle w:val="Hyperlink"/>${rPr}`;
+      pieces.push({ text: r.text.slice(a - pos, b - pos), rPr });
+    }
+    pos += r.text.length;
+  }
+  const textXml = (t: string) => t.split(/([\t\v])/).filter(Boolean)
+    .map((x) => (x === "\t" ? "<w:tab/>" : x === "\v" ? "<w:br/>" : `<w:t xml:space="preserve">${escXml(x)}</w:t>`)).join("");
+  const body = pieces.map((x) => `<w:r>${x.rPr ? `<w:rPr>${x.rPr}</w:rPr>` : ""}${textXml(x.text)}</w:r>`).join("");
+  const inline = url ? `<w:fldSimple w:instr="${escXml(hyperlinkInstr(url))}">${body}</w:fldSimple>` : body;
+  return '<pkg:package xmlns:pkg="http://schemas.microsoft.com/office/2006/xmlPackage">'
+    + '<pkg:part pkg:name="/_rels/.rels" pkg:contentType="application/vnd.openxmlformats-package.relationships+xml"><pkg:xmlData>'
+    + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" '
+    + 'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+    + '</Relationships></pkg:xmlData></pkg:part><pkg:part pkg:name="/word/document.xml" '
+    + 'pkg:contentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"><pkg:xmlData>'
+    + `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>${inline}</w:p></w:body></w:document>`
+    + "</pkg:xmlData></pkg:part></pkg:package>";
+}
+
+export function planLink(
+  links: readonly (string | null)[], start: number, end: number, url: string | null, expectUrl: string | null,
+): string[] | { status: "changed"; current: string[] } | { status: "partial" } | { status: "no_link" } {
+  const inside: string[] = [];
+  for (let k = start; k < end; k++) {
+    const l = links[k];
+    if (l && (k === start || links[k - 1] !== l)) inside.push(l);
+  }
+  const crosses = (start > 0 && !!links[start] && links[start - 1] === links[start])
+    || (end < links.length && !!links[end - 1] && links[end] === links[end - 1]);
+  if (expectUrl !== null) {
+    let one = !crosses;
+    for (let k = start; k < end && one; k++) one = links[k] === expectUrl;
+    if (!one) return { status: "changed", current: inside };
+  }
+  if (crosses) return { status: "partial" };
+  if (url === null && !inside.length) return { status: "no_link" };
+  return inside;
+}
+
+const LINK_SCHEME = /^(https?:\/\/|mailto:)./i;
+
+/** A link URL from the daemon (checked there, model.check_url): an allowed URL, or throws. */
+export function checkLinkUrl(value: unknown): string {
+  if (typeof value !== "string" || /\s/.test(value) || !(LINK_SCHEME.test(value) || /^#./.test(value))) {
+    throw new Error("bad link URL");
+  }
+  return value;
 }
 
 /** List kind from Word.List.levelTypes at a 0-based level: "Bullet" and "Picture" are bullets. */
@@ -296,7 +475,9 @@ export function checkBlocks(raw: unknown): Block[] {
     const runs = (Array.isArray(o.runs) ? o.runs : []).map((r) => {
       const x = (r && typeof r === "object" ? r : {}) as Record<string, unknown>;
       if (typeof x.text !== "string") throw new Error("bad run");
-      return { text: x.text, bold: x.bold === true, italic: x.italic === true };
+      const run: Run = { text: x.text, bold: x.bold === true, italic: x.italic === true };
+      if (x.link != null) run.link = checkLinkUrl(x.link);
+      return run;
     });
     if (runs.map((r) => r.text).join("") !== o.text) throw new Error("runs do not add up to the block text");
     if (/[\f\x1c-\x1e\x85\u2028\u2029]/.test(o.text)) throw new Error("a block holds a paragraph break");

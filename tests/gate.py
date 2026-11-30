@@ -22,7 +22,7 @@ Select = Callable[[int, int, int], Awaitable[None]]  # paragraph, start, end (ch
 TOOLS = [
     "list_documents", "get_outline", "read", "find", "get_selection", "get_track_changes",
     "replace_text", "replace_selection", "insert_paragraphs", "delete_paragraphs", "set_style",
-    "list_comments", "add_comment", "resolve_comment", "wait_for_comments",
+    "set_link", "list_comments", "add_comment", "resolve_comment", "wait_for_comments",
 ]
 FORBIDDEN = re.compile(r"save|close|export|accept|reject|set_track|toggle|enable_track|disable_track")
 
@@ -50,10 +50,12 @@ def json_of(value: Any) -> Any:
 # --- inventory -----------------------------------------------------------------------------
 
 
-async def inventory(call: Call, doc: str, select: Select, *, style_track: bool = True) -> list[tuple[str, str]]:
+async def inventory(
+    call: Call, doc: str, select: Select, *, style_track: bool = True, link_track: bool = True
+) -> list[tuple[str, str]]:
     """Every §6 tool once, on a document with a heading and a body paragraph.
 
-    Returns (tool, problem) for each failure; [] means all 15 worked. Leaves
+    Returns (tool, problem) for each failure; [] means all 16 worked. Leaves
     one agent paragraph (tracked deletion when tracking is on) and comments.
     """
     problems: list[tuple[str, str]] = []
@@ -86,6 +88,9 @@ async def inventory(call: Call, doc: str, select: Select, *, style_track: bool =
                                           **({"id": first["id"]} if "id" in first else {})})
     await run("find", {"query": tag}, lambda r: len(r["matches"]) == 1)
     await run("replace_text", {"old": f"{tag} alpha", "new": f"{tag} beta"})
+    await run("set_link", {"text": "words", "within_paragraph": first["index"] + 1, "url": "https://example.com/",
+                           **({} if link_track else {"track": False})},
+              lambda r: r["old_links"] == [] and r["paragraphs"][0]["runs"][-2]["link"] == "https://example.com/")
     c = await run("add_comment", {"text": "Gate check.", "anchor": f"{tag} beta"})
     if c:
         await run("add_comment", {"text": "Gate reply.", "reply_to": c["id"]})
@@ -119,6 +124,7 @@ BUSY_CALLS: list[tuple[str, dict[str, Any]]] = [
     ("replace_selection", {"new": "x"}), ("insert_paragraphs", {"content": "x", "paragraph": 0, "expect_hash": "0"}),
     ("delete_paragraphs", {"paragraph": 0, "expect_hash": "0"}),
     ("set_style", {"style": "Heading 2", "paragraph": 0, "expect_hash": "0", "track": False}),
+    ("set_link", {"text": "alpha", "url": "https://example.com/", "track": False}),
     ("list_comments", {}), ("add_comment", {"text": "x", "anchor": "alpha"}),
     ("resolve_comment", {"comment_id": "none"}),
 ]

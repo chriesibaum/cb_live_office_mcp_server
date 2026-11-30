@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
@@ -46,6 +46,7 @@ class Capability(StrEnum):
     COMMENT_RESOLVE = "comment_resolve"
     PARAGRAPH_IDS = "paragraph_ids"  # locator only, hash still decides (D36)
     SINGLE_UNDO = "single_undo"  # one undo step per edit (N4)
+    LINKS = "links"  # set_link (L1)
     CURSOR_STATUS = "cursor_status"  # task pane / status bar (§5.2)
     CURSOR_IN_DOCUMENT = "cursor_in_document"  # optional visual, no doc change
 
@@ -64,6 +65,7 @@ _CORE = frozenset(
         Capability.COMMENT_RESOLVE,
         Capability.PARAGRAPH_IDS,
         Capability.SINGLE_UNDO,
+        Capability.LINKS,
         Capability.CURSOR_STATUS,
     }
 )
@@ -112,18 +114,26 @@ class ListInfo:
 
 @dataclass(frozen=True, slots=True)
 class Run:
-    """A stretch of paragraph text with one inline format (B4)."""
+    """A stretch of paragraph text with one inline format (B4) and hyperlink (L1)."""
 
     text: str
     bold: bool = False
     italic: bool = False
+    link: str | None = None  # the hyperlink's URL; None = not a link
 
     @property
     def plain(self) -> bool:
-        return not (self.bold or self.italic)
+        return not (self.bold or self.italic or self.link)
+
+    @property
+    def format(self) -> tuple[bool, bool, str | None]:
+        return self.bold, self.italic, self.link
 
     def to_dict(self) -> dict[str, Any]:
-        return {"text": self.text, "bold": self.bold, "italic": self.italic}
+        out: dict[str, Any] = {"text": self.text, "bold": self.bold, "italic": self.italic}
+        if self.link:
+            out["link"] = self.link
+        return out
 
 
 def normalize_runs(runs: Iterable[Run]) -> tuple[Run, ...]:
@@ -132,11 +142,72 @@ def normalize_runs(runs: Iterable[Run]) -> tuple[Run, ...]:
     for r in runs:
         if not r.text:
             continue
-        if out and (out[-1].bold, out[-1].italic) == (r.bold, r.italic):
-            out[-1] = Run(out[-1].text + r.text, r.bold, r.italic)
+        if out and out[-1].format == r.format:
+            out[-1] = Run(out[-1].text + r.text, r.bold, r.italic, r.link)
         else:
             out.append(r)
     return () if all(r.plain for r in out) else tuple(out)
+
+
+# --- hyperlinks (L1, D50) ------------------------------------------------------
+
+LINK_SCHEMES = ("http", "https", "mailto")
+_SCHEME = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*):")
+MAX_URL = 2048
+
+
+def check_url(url: Any) -> str:
+    """A URL the agent may set: http(s)://..., mailto:... or #bookmark; else INVALID_REQUEST.
+
+    Other schemes (file:, javascript:, ...) could run something when the user clicks (D50).
+    """
+    if not isinstance(url, str) or not url:
+        raise InvalidRequest("'url' must be a non-empty string")
+    if len(url) > MAX_URL or any(c.isspace() or ord(c) < 32 or ord(c) == 0x7F for c in url):
+        raise InvalidRequest(f"'url' must be at most {MAX_URL} characters without spaces or control characters")
+    if url.startswith("#"):
+        if len(url) == 1:
+            raise InvalidRequest("'#' needs a bookmark name")
+        return url
+    m = _SCHEME.match(url)
+    scheme = m.group(1).lower() if m else None
+    if scheme not in LINK_SCHEMES:
+        raise InvalidRequest(
+            f"link URL {url[:80]!r}: only http, https, mailto or #bookmark links are allowed"
+        )
+    rest = url[m.end() :]  # type: ignore[union-attr]
+    if scheme in ("http", "https") and (not rest.startswith("//") or len(rest) <= 2):
+        raise InvalidRequest(f"link URL {url[:80]!r} needs a host: {scheme}://host/...")
+    if not rest:
+        raise InvalidRequest(f"link URL {url[:80]!r} is empty after '{scheme}:'")
+    return url
+
+
+def plan_link(links: Sequence[str | None], start: int, end: int, url: str | None, expect_url: str | None) -> Any:
+    """Check a set_link on characters start..end of a paragraph whose characters have `links`.
+
+    Returns the URLs of the links inside the target, in order (one per link),
+    or a refusal answer: {"status": "changed", "current": [...]} when
+    `expect_url` is given and the target is not exactly one link with it,
+    {"status": "partial"} when a link reaches across the target's start or
+    end, {"status": "no_link"} when a removal finds no link. The same rules
+    run in the Word pane and the Writer helper.
+    """
+    inside: list[str] = []
+    for k in range(start, end):
+        link = links[k]
+        if link and (k == start or links[k - 1] != link):
+            inside.append(link)
+    crosses = (start > 0 and links[start] and links[start - 1] == links[start]) or (
+        end < len(links) and links[end - 1] and links[end] == links[end - 1]
+    )
+    if expect_url is not None and (crosses or any(links[k] != expect_url for k in range(start, end))):
+        return {"status": "changed", "current": inside}
+    if crosses:
+        return {"status": "partial"}
+    if url is None and not inside:
+        return {"status": "no_link"}
+    return inside
 
 
 @dataclass(frozen=True, slots=True)
@@ -440,6 +511,7 @@ class EditResult:
     marker_comment_id: str | None = None  # `[label] edited` comment (A10)
     old_styles: tuple[str, ...] = ()  # set_style: each target paragraph's style before (B6)
     deleted: int = 0  # delete_paragraphs: paragraphs deleted (B6)
+    old_links: tuple[str, ...] | None = None  # set_link: URLs of the links in the target before (L1)
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -454,6 +526,8 @@ class EditResult:
             out["old_styles"] = list(self.old_styles)
         if self.deleted:
             out["deleted"] = self.deleted
+        if self.old_links is not None:
+            out["old_links"] = list(self.old_links)
         return out
 
 

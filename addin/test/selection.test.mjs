@@ -33,6 +33,7 @@ function fakeWord(texts, { mode = "TrackAll", selection = [[0, 0], [0, 0]], outs
       load() {},
       paragraphs: { items: [para], load() {} },
       getRange(where) { return pos(para, where === "Start" ? start : end); },
+      getHyperlinkRanges() { return { items: [], load() {} }; },
       expandTo(to) { assert.equal(to.para, para); return range(para, start, to.end); },
       intersectWithOrNullObject() { return { ...range(para, start, end), isNullObject: false }; },
       insertText(value, where) {

@@ -28,6 +28,7 @@ from .model import (
     SelectionTarget,
     TextTarget,
     agent_comment_text,
+    check_url,
 )
 from .navigation import find, outline, resolve_heading, section_end, selection_context
 from .registry import DocumentRegistry, Resolved
@@ -218,11 +219,12 @@ class ToolSet:
                     "everything up to the next heading of the same or a higher level. Default "
                     "format 'markdown': one line per paragraph, '<index> <hash> | <text>', "
                     "headings as '#'..'######', list items as '- ' or '1. ' (four spaces per "
-                    "nesting level), **bold** and *italic*, other non-body styles in parentheses, "
-                    "line breaks inside a paragraph shown as \\n, a literal * or \\ that would read "
-                    "as markup escaped with \\. Text targets match the plain text, without markup. "
-                    "Format 'json': {document, start, end, total, paragraphs: [{index, style, "
-                    "level, text, hash, id?, list?, runs?}]} with the exact text. Use index and "
+                    "nesting level), **bold**, *italic* and [text](url) links, other non-body styles in "
+                    "parentheses, line breaks inside a paragraph shown as \\n, a literal *, \\ or [ that "
+                    "would read as markup escaped with \\. Text targets match the plain text, without "
+                    "markup. Format 'json': {document, start, end, total, paragraphs: [{index, style, "
+                    "level, text, hash, id?, list?, runs?: [{text, bold, italic, link?}]}]} with the exact "
+                    "text. Use index and "
                     "hash to target paragraphs in edits.",
                     _schema(
                         {
@@ -319,8 +321,9 @@ class ToolSet:
                 Tool(
                     "insert_paragraphs",
                     "Insert 'content' (Markdown subset, one line per paragraph: '#'..'######' headings, "
-                    "'- ' or '1. ' list items nested by indentation, **bold**, *italic*, \\ escapes, \\n "
-                    "for a line break; the format read returns) before or after an anchor paragraph, found "
+                    "'- ' or '1. ' list items nested by indentation, **bold**, *italic*, [text](url) links "
+                    "(http, https, mailto or #bookmark), \\ escapes, \\n for a line break; the format read "
+                    "returns) before or after an anchor paragraph, found "
                     "when the edit runs. Anchor with exactly one of: 'text' (a unique piece of the "
                     "paragraph's text, or with occurrence/within_paragraph, as in replace_text), 'heading' "
                     "(paragraph index or exact heading text), or 'paragraph' + 'expect_hash' (+ 'id') from "
@@ -379,6 +382,37 @@ class ToolSet:
                     )
                     | {"required": ["style"]},
                     self._set_style,
+                ),
+                Tool(
+                    "set_link",
+                    "Add, change or remove a hyperlink on existing text, found when the edit runs: 'text' (as "
+                    "replace_text's 'old', with occurrence/within_paragraph) or selection=true (the user's "
+                    "selection, within one paragraph). With 'url' (http://, https://, mailto: or #bookmark) "
+                    "the text becomes one link: a new link, or a new URL for a link whose whole text it is. "
+                    "With url=null every link inside the text is removed; the text stays. To change only a "
+                    "link's text, use replace_text inside it. 'expect_url' (the URL read showed) guards a "
+                    "change or removal: the text must be exactly one link with that URL. To create new "
+                    "linked text, use insert_paragraphs with [text](url). Errors: CONFLICT_NOT_FOUND (text "
+                    "not found, nothing selected, or no link to remove), AMBIGUOUS, CONFLICT_CHANGED "
+                    "(expect_url differs: re-read), UNSUPPORTED (a link only partly inside the text; an "
+                    "editor that cannot track the change: both track only adding a link; changing or "
+                    "removing needs track=false in Writer and track changes off in Word, ask the user first), "
+                    "TRACKING_OFF. Marking and undo as in replace_text. Returns the paragraph after the edit "
+                    "and old_links, the URLs of the links in the text before.",
+                    _schema(
+                        {
+                            "document": _DOCUMENT,
+                            "text": {"type": "string", "minLength": 1},
+                            "occurrence": {"type": "integer", "minimum": 1},
+                            "within_paragraph": {"type": "integer", "minimum": 0},
+                            "selection": {"type": "boolean", "description": "true: the user's selection."},
+                            "url": {"type": ["string", "null"], "description": "The link's URL; null removes."},
+                            "expect_url": {"type": "string", "minLength": 1},
+                            "track": _TRACK,
+                        }
+                    )
+                    | {"required": ["url"]},
+                    self._set_link,
                 ),
                 Tool(
                     "list_comments",
@@ -607,6 +641,8 @@ class ToolSet:
             raise InvalidRequest(f"at most {MAX_INSERT} paragraphs per call")
         if any(c in _INSERT_BREAKS for b in blocks for c in b.text):
             raise InvalidRequest("'content' must not contain page, section or Unicode paragraph breaks")
+        for url in {r.link for b in blocks for r in b.runs if r.link}:
+            check_url(url)
         position = args.get("position", "after")
         if position not in ("before", "after"):
             raise InvalidRequest("'position' must be 'before' or 'after'")
@@ -669,6 +705,37 @@ class ToolSet:
         doc = await self._resolve(args)
         async with self._turn(doc, settings, "edit", target):
             result = await doc.backend.set_style(doc.key, target, style, track=track, marker=settings.marker)
+        return self._edit_result(doc.id, result)
+
+    async def _set_link(self, args: Mapping[str, Any], settings: AgentSettings) -> Any:
+        if "url" not in args:
+            raise InvalidRequest("'url' is required (null removes the link)")
+        url = None if args["url"] is None else check_url(args["url"])
+        expect = args.get("expect_url")
+        if expect is not None and (not isinstance(expect, str) or not expect):
+            raise InvalidRequest("'expect_url' must be a non-empty string")
+        selection = args.get("selection")
+        if selection is not None and not isinstance(selection, bool):
+            raise InvalidRequest("'selection' must be true or false")
+        target: TextTarget | SelectionTarget
+        if selection:
+            if any(args.get(k) is not None for k in ("text", "occurrence", "within_paragraph")):
+                raise InvalidRequest("pass either 'text' or selection=true, not both")
+            target = SelectionTarget()
+        elif args.get("text") is None:
+            raise InvalidRequest("target the link with 'text' or selection=true")
+        else:
+            target = TextTarget(
+                _str_arg(args, "text", allow_empty=False),
+                occurrence=_opt_int(args, "occurrence", minimum=1),
+                within_paragraph=_opt_int(args, "within_paragraph"),
+            )
+        track = _track(args)
+        doc = await self._resolve(args)
+        async with self._turn(doc, settings, "edit", target):
+            result = await doc.backend.set_link(
+                doc.key, target, url, expect, track=track, marker=settings.marker
+            )
         return self._edit_result(doc.id, result)
 
     async def _list_comments(self, args: Mapping[str, Any], settings: AgentSettings) -> Any:

@@ -28,6 +28,7 @@ from .backend import (
     EditorEvents,
     add_comment_params,
     comment_not_found,
+    link_refusal,
     reply_not_resolvable,
     style_not_found,
 )
@@ -50,6 +51,7 @@ from .model import (
     Target,
     TextTarget,
     normalize_runs,
+    plan_link,
     style_level,
 )
 
@@ -68,6 +70,7 @@ FAKE_CAPABILITIES: frozenset[Capability] = frozenset(
         Capability.COMMENTS,
         Capability.COMMENT_REPLIES,
         Capability.COMMENT_RESOLVE,
+        Capability.LINKS,
         Capability.CURSOR_STATUS,
     }
 )
@@ -86,15 +89,25 @@ class _Para:
     list: ListInfo | None = None
     runs: tuple[Run, ...] = ()  # () = plain
 
+    def chars(self) -> list[Run]:
+        """One run per character."""
+        runs = self.runs or (Run(self.text),)
+        return [Run(ch, r.bold, r.italic, r.link) for r in runs for ch in r.text]
+
     def splice(self, start: int, end: int, new: str) -> None:
-        """Replace text[start:end]; like the editors, new text takes the format of the first
-        replaced character, or of the one before when nothing is replaced."""
+        """Replace text[start:end]; like the editors, new text takes the format (and link) of the
+        first replaced character, or of the one before when nothing is replaced."""
         if self.runs:
-            chars = [(ch, r.bold, r.italic) for r in self.runs for ch in r.text]
+            chars = self.chars()
             at = chars[start] if start < end or start == 0 else chars[start - 1]
-            chars[start:end] = [(ch, at[1], at[2]) for ch in new]
-            self.runs = normalize_runs(Run(ch, b, i) for ch, b, i in chars)
+            chars[start:end] = [Run(ch, at.bold, at.italic, at.link) for ch in new]
+            self.runs = normalize_runs(chars)
         self.text = self.text[:start] + new + self.text[end:]
+
+    def set_link(self, start: int, end: int, url: str | None) -> None:
+        chars = self.chars()
+        chars[start:end] = [Run(c.text, c.bold, c.italic, url) for c in chars[start:end]]
+        self.runs = normalize_runs(chars)
 
 
 def _style_of(block: Block, body: str = "Normal") -> str:
@@ -106,7 +119,7 @@ def _style_of(block: Block, body: str = "Normal") -> str:
 
 @dataclass(frozen=True)
 class Revision:
-    kind: Literal["insert", "delete", "format"]
+    kind: Literal["insert", "delete", "format", "link"]
     paragraph: int
     text: str
 
@@ -525,6 +538,52 @@ class FakeBackend:
             tracked=d.track_changes,
             marker_comment_id=self._marker(d, marker, "\n".join(d.paras[i].text for i in rng)),
             old_styles=old,
+        )
+
+    def user_set_link(self, doc_id: str, index: int, start: int, end: int, url: str | None) -> None:
+        """The user adds, changes or removes a link on characters start..end of a paragraph."""
+        self.docs[doc_id].paras[index].set_link(start, end, url)
+
+    async def set_link(
+        self,
+        doc: str,
+        target: TextTarget | SelectionTarget,
+        url: str | None,
+        expect_url: str | None = None,
+        *,
+        track: bool = True,
+        marker: EditMarker | None = None,
+    ) -> EditResult:
+        self._require(Capability.LINKS)
+        d = self._doc(doc)
+        check_tracking(d.id, track, d.track_changes)
+        if isinstance(target, TextTarget):
+            m = resolve_text(d.snapshot(), target)
+            index, start, end = m.paragraph, m.start, m.end
+        elif isinstance(target, SelectionTarget):
+            index, start, end = self._selected(d)
+        else:
+            raise OfficeError(ErrorCode.UNSUPPORTED, f"cannot set a link on a {target.to_dict()['type']} target")
+        para = d.paras[index]
+        plan = plan_link([c.link for c in para.chars()], start, end, url, expect_url)
+        if isinstance(plan, dict):
+            link_refusal(d.id, target, expect_url, plan)
+        await self._gate(doc)
+        para.set_link(start, end, url)
+        old = para.text[start:end]
+        if d.track_changes:
+            d.revisions.append(Revision("link", index, old))
+        marker_id = None
+        if marker is not None:
+            marker_id = f"c{next(self._ids)}"
+            d.comments.append(Comment(marker_id, FAKE_USER, marker.comment, old, paragraph=index))
+        return EditResult(
+            document=d.id,
+            old_text=old,
+            paragraphs=(d.snapshot()[index],),
+            tracked=d.track_changes,
+            marker_comment_id=marker_id,
+            old_links=tuple(plan),
         )
 
     def user_comment(

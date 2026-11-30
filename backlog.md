@@ -81,4 +81,13 @@ Based on the [v0.4 specification](./doc/spec.md). Each checkbox is a reviewable 
 - [ ] **C7 · Check the local-only boundary.** Inspect the installed daemon and helper on each supported OS. **Verify:** network listeners bind only to `127.0.0.1`, LibreOffice opens no UNO network socket, daemon IPC and the helper socket are user-restricted, no document content is sent to external services and the server never writes the document file.
   *macOS done 2026-11-30: `tests/test_c7_boundary.py` (7) scans the source: no network client, one listener (Word bridge, 127.0.0.1), no UNO acceptor, no save call, the pane only talks to localhost. `test_writer_live.py` adds 2 tests: soffice has no TCP listener, and every write tool leaves a saved file byte-identical. `tests/manual/c7_boundary_live.py` passed 12/12 on the installed daemon and LibreOffice. ⚠️ The pane loads `office.js` from Microsoft's CDN, as every Office add-in must. Windows and Linux postponed.*
 
-**Deferred:** tables, images and footnotes (F10); web editors are outside v1. Do not add COM/AppleScript backends, support for perpetual Word editions, or an in-document cursor that modifies the document.
+## v0.4: links
+
+- [x] **L1 · Create, change and remove links.** Add `set_link`, render links as `[text](url)` in `read` and accept them in `insert_paragraphs` (spec §6 Links, D50). First check in both editors how a link change is tracked and undone, and whether Word treats links as fields (§4.2 `UNSUPPORTED` rule); fill in the §7 row. **Verify:** in Word and Writer, add a link to unsaved text, change its URL, remove it (text kept) and insert new linked text; each is one undo step with tracking on and the marker. `expect_url` on a link the user changed gives `CONFLICT_CHANGED`; a partly covered link gives `UNSUPPORTED`; a `file:` or `javascript:` URL gives `INVALID_REQUEST`; `replace_text` inside a link keeps the link; reads round-trip links exactly.
+  *Done 2026-11-30 (macOS): both editors track only adding a link; changing or removing needs `track=false` in Writer and track changes off in Word, else UNSUPPORTED. Live: `test_writer_live.py` (6 L1 tests), `tests/manual/word_l1_live.py` (all checks passed).*
+
+## Later: Word without opening the pane
+
+- [ ] **W1 · Connect Word documents without the user opening the pane.** Today each document needs its pane opened by hand; the Home-tab button only appears after the add-in was opened once in the running Word (sideloading). Options: M365 centralized deployment (button at startup), event-based activation (not yet on Mac), an AppleScript backend (would revisit D14). Spike AppleScript first: comment threads and resolve, revision reads, styled insert, speed on 50 pages, Automation permission from the launchd daemon.
+
+**Deferred:** tables, images and footnotes (F10); web editors are outside v1. Do not add COM/AppleScript backends (see W1), support for perpetual Word editions, or an in-document cursor that modifies the document.

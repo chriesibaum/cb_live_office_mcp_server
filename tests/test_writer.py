@@ -678,7 +678,8 @@ async def test_features_not_built_yet_are_unsupported(backend):
     assert backend.capabilities() == {
         Capability.READ, Capability.SELECTION, Capability.REPLACE, Capability.INSERT, Capability.DELETE,
         Capability.STYLES, Capability.TRACK_CHANGES, Capability.PARAGRAPH_IDS, Capability.SINGLE_UNDO,
-        Capability.COMMENTS, Capability.COMMENT_REPLIES, Capability.COMMENT_RESOLVE, Capability.CURSOR_STATUS,
+        Capability.COMMENTS, Capability.COMMENT_REPLIES, Capability.COMMENT_RESOLVE, Capability.LINKS,
+        Capability.CURSOR_STATUS,
     }
     target = ParagraphTarget(0, "abcd")
     assert (await office_error(backend.replace_range("1", target, "x"))).code is ErrorCode.UNSUPPORTED

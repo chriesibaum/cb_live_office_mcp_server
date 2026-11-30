@@ -25,7 +25,7 @@ another agent's edit.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from .addressing import (
@@ -51,6 +51,7 @@ from .model import (
     ParagraphTarget,
     Run,
     Selection,
+    SelectionTarget,
     Target,
     TextTarget,
 )
@@ -179,6 +180,26 @@ class Backend(Protocol):
         """
         ...
 
+    async def set_link(
+        self,
+        doc: str,
+        target: TextTarget | SelectionTarget,
+        url: str | None,
+        expect_url: str | None = None,
+        *,
+        track: bool = True,
+        marker: EditMarker | None = None,
+    ) -> EditResult:
+        """Make the target one link to `url`, or remove every link in it (`url` None) (L1, D50).
+
+        The target resolves when the edit runs, like replace_text or
+        replace_selection. A link only partly inside it gives UNSUPPORTED; with
+        `expect_url` the target must be exactly one link with that URL, else
+        CONFLICT_CHANGED; a removal that finds no link gives CONFLICT_NOT_FOUND.
+        One undo step with the marker. `EditResult.old_links`: the links before.
+        """
+        ...
+
     async def get_track_changes(self, doc: str) -> bool: ...
 
     async def list_comments(self, doc: str) -> list[Comment]:
@@ -271,8 +292,9 @@ def replace_outcome(document: str, target: TextTarget, track: bool, outcome: Any
 def para_from_wire(p: dict[str, Any]) -> Para:
     """A paragraph as the Word pane and the Writer helper describe it.
 
-    `list` ({kind, level}) and `runs` ([{text, bold, italic}]) are optional
-    (B5); runs that do not add up to the text are dropped, not trusted.
+    `list` ({kind, level}) and `runs` ([{text, bold, italic, link?}]) are
+    optional (B5, L1); runs that do not add up to the text are dropped, not
+    trusted.
     """
     info = None
     lst = p.get("list")
@@ -281,7 +303,8 @@ def para_from_wire(p: dict[str, Any]) -> Para:
         level = level if isinstance(level, int) and not isinstance(level, bool) else 1
         info = ListInfo(lst["kind"], min(max(level, 1), MAX_LEVEL))
     runs = tuple(
-        Run(r["text"], bool(r.get("bold")), bool(r.get("italic")))
+        Run(r["text"], bool(r.get("bold")), bool(r.get("italic")), r["link"] if isinstance(r.get("link"), str)
+            and r["link"] else None)
         for r in p.get("runs") or ()
         if isinstance(r, dict) and isinstance(r.get("text"), str)
     )
@@ -428,7 +451,7 @@ def target_outcome(target: ParagraphTarget | ParagraphRangeTarget, outcome: Any)
 #   {"status": "no_match", "matches": [[p, s, e], ...]}               text anchor, nothing written
 #   {"status": "changed", "current_hash": h|null}                     paragraph anchor, nothing written
 #   {"status": "unmappable", "reason": str}                           e.g. the anchor is in a table
-# Blocks travel as {text, level, list: {kind, level}|null, runs: [{text, bold, italic}]}.
+# Blocks travel as {text, level, list: {kind, level}|null, runs: [{text, bold, italic, link?}]}.
 
 ANCHOR_HINT = "Anchor on a body paragraph outside tables, text boxes, headers and footers."
 
@@ -732,3 +755,94 @@ def resolve_comment_outcome(outcome: Any) -> Comment:
     if status != "ok":
         raise ValueError(f"bad resolve_comment status {status!r}")
     return comment_from_wire(outcome["comment"])
+
+
+# --- set_link (L1, D50) ------------------------------------------------------------------
+#
+# The Word pane and the Writer helper resolve the target inside the edit
+# transaction (a text target as replace_text, the selection as
+# replace_selection), read which characters of its paragraph are links, run
+# `model.plan_link`'s rules and write the link (or its removal) and the marker
+# as one undo step. They answer like replace_text / replace_selection, with
+# "ok" adding "runs" and "old_links" (the links in the target before), or:
+#   {"status": "changed", "current": [url...]}   expect_url does not match, nothing written
+#   {"status": "partial"}                        a link reaches across the target's edge
+#   {"status": "no_link"}                        removal, but no link in the target
+#   {"status": "untracked", "reason": str}       the editor cannot track a link change (track=false works)
+#   {"status": "unsupported", "reason": str}     the editor cannot make this change at all now
+#                                                (Word: changing or removing a link, tracking on)
+
+LINK_UNSUPPORTED_HINT = (
+    "In Word, changing or removing a link works only with track changes off: ask the user to switch it "
+    "off for this edit, then retry with track=false, or to make the change by hand."
+)
+LINK_PARTIAL_HINT = "Target the whole link text (read shows it as [text](url)), or text outside any link."
+
+
+def set_link_params(
+    target: TextTarget | SelectionTarget,
+    url: str | None,
+    expect_url: str | None,
+    track: bool,
+    marker: EditMarker | None,
+) -> dict[str, Any]:
+    if not isinstance(target, (TextTarget, SelectionTarget)):
+        raise OfficeError(ErrorCode.UNSUPPORTED, f"cannot set a link on a {target.to_dict()['type']} target")
+    return {
+        "target": target.to_dict(),
+        "url": url,
+        "expect_url": expect_url,
+        "track": track,
+        "marker": marker.comment if marker is not None else None,
+        "label": marker.label if marker is not None else None,
+    }
+
+
+def link_refusal(document: str, target: TextTarget | SelectionTarget, expect_url: str | None, outcome: Any) -> None:
+    """Raise the error a set_link refusal names (`model.plan_link`'s answers); return on anything else."""
+    if not isinstance(outcome, dict):
+        return
+    status = outcome.get("status")
+    what = repr(target.text) if isinstance(target, TextTarget) else "the selection"
+    if status == "changed":
+        current = [str(u) for u in outcome.get("current") or []]
+        raise OfficeError(
+            ErrorCode.CONFLICT_CHANGED,
+            f"{what} is not one link to {expect_url!r}"
+            + (f"; it holds links to {', '.join(map(repr, current))}" if current else "; it holds no link"),
+            hint="Re-read and retry with the current URL as expect_url, or ask the user.",
+            details={"current": current},
+        )
+    if status == "partial":
+        raise OfficeError(
+            ErrorCode.UNSUPPORTED, f"a link is only partly inside {what}", hint=LINK_PARTIAL_HINT
+        )
+    if status == "no_link":
+        raise OfficeError(
+            ErrorCode.CONFLICT_NOT_FOUND, f"no link in {what} in {document}", hint="Re-read: links show as [text](url)."
+        )
+    if status == "untracked":
+        raise OfficeError(
+            ErrorCode.UNSUPPORTED,
+            f"cannot change a link as a tracked change: {outcome.get('reason') or 'unknown reason'}",
+            hint=UNTRACKED_HINT,
+        )
+    if status == "unsupported":
+        raise OfficeError(
+            ErrorCode.UNSUPPORTED,
+            f"cannot change this link: {outcome.get('reason') or 'unknown reason'}",
+            hint=LINK_UNSUPPORTED_HINT,
+        )
+
+
+def set_link_outcome(
+    document: str, target: TextTarget | SelectionTarget, expect_url: str | None, track: bool, outcome: Any
+) -> EditResult:
+    """Turn an editor's set_link answer into an EditResult, or raise its error."""
+    link_refusal(document, target, expect_url, outcome)
+    if isinstance(target, SelectionTarget):
+        result = replace_selection_outcome(document, track, outcome)
+    else:
+        result = replace_outcome(document, target, track, outcome)
+    links = outcome.get("old_links") or []
+    return replace(result, old_links=tuple(str(u) for u in links))

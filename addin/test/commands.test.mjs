@@ -31,7 +31,7 @@ function fakeWord({ paragraphs = [], mode = "TrackAll", title = "", failSync = n
       paragraphs: {
         items: paragraphs.map(([text, style, uniqueLocalId]) => ({
           text, style, styleBuiltIn: style.replace(" ", ""), uniqueLocalId,
-          getRange() { return { expandToOrNullObject: () => ({ text: "", isNullObject: false, load() {} }) }; },
+          getRange() { return { expandToOrNullObject: () => ({ text: "", isNullObject: false, load() {} }), getHyperlinkRanges() { return { items: [], load() {} }; } }; },
         })),
         load() {},
       },
@@ -139,7 +139,7 @@ test("no read command touches document settings", async () => {
   // The writing commands have their own settings checks (replace, selection, insert, paragraphs, comments and replies tests); the cursor commands theirs (cursor.test.mjs).
   const env = { Word: fakeWord({ paragraphs: [["x", "Normal", "A"]] }), Office: fakeOffice() };
   const params = { check_target: { target: { type: "paragraph", paragraph: 0, expect_hash: "00000000" } } };
-  for (const name of Object.keys(commands).filter((n) => !n.startsWith("replace_") && !["insert_paragraphs", "delete_paragraphs", "set_style", "add_comment", "resolve_comment", "cursor_show", "cursor_clear"].includes(n))) {
+  for (const name of Object.keys(commands).filter((n) => !n.startsWith("replace_") && !["insert_paragraphs", "delete_paragraphs", "set_style", "set_link", "add_comment", "resolve_comment", "cursor_show", "cursor_clear"].includes(n))) {
     const reply = await dispatch(env, name, params[name] || {});
     assert.ok("result" in reply, `${name}: ${JSON.stringify(reply)}`);
   }

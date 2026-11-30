@@ -157,8 +157,8 @@ def setup_word_macos(
         print("  The certificate was renewed: run `cb-live-office daemon stop` "
               "so the daemon loads it on its next start.", file=out)
     start = "Quit and restart Word" if system.word_running() else "Start Word"
-    print(f"  Next: {start}, open a document and click {manifest.DISPLAY_NAME} on the Home tab"
-          f" (first time, if missing: {ADDIN_PATH} › {manifest.DISPLAY_NAME}).", file=out)
+    print(f"  Next: {start}, open a document and choose {ADDIN_PATH} › {manifest.DISPLAY_NAME}"
+          f" (afterwards, until Word quits: {manifest.DISPLAY_NAME} on the Home tab).", file=out)
     return True
 
 

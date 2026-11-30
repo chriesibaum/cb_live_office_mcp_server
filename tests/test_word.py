@@ -444,7 +444,8 @@ async def test_features_not_built_yet_are_unsupported(pane_factory, backend):
     assert backend.capabilities() == {
         Capability.READ, Capability.SELECTION, Capability.REPLACE, Capability.INSERT, Capability.DELETE,
         Capability.STYLES, Capability.TRACK_CHANGES, Capability.PARAGRAPH_IDS, Capability.SINGLE_UNDO,
-        Capability.COMMENTS, Capability.COMMENT_REPLIES, Capability.COMMENT_RESOLVE, Capability.CURSOR_STATUS,
+        Capability.COMMENTS, Capability.COMMENT_REPLIES, Capability.COMMENT_RESOLVE, Capability.LINKS,
+        Capability.CURSOR_STATUS,
     }
     err = await office_error(backend.replace_range("pane-1", ParagraphTarget(0, "x"), "new"))
     assert err.code is ErrorCode.UNSUPPORTED and "paragraph target" in err.message

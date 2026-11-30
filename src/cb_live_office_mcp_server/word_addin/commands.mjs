@@ -5,7 +5,7 @@
  * No command touches Office.context.document.settings or any other state
  * stored in the document (D19), toggles track changes (D18) or writes author
  * information (F13). `replace_text` (A10), `replace_selection` (B3),
- * `insert_paragraphs` (B5), `delete_paragraphs`, `set_style` (B6),
+ * `insert_paragraphs` (B5), `delete_paragraphs`, `set_style` (B6), `set_link` (L1),
  * `add_comment` (B7, replies B8) and `resolve_comment` (B8) are the only
  * commands that write; `list_comments` (B7)
  * reads comments, replies and resolved state;
@@ -22,7 +22,7 @@
  * removes them, using each deletion's position from body.getTrackedChanges().
  */
 import { REQUIRED_API } from "./protocol.mjs";
-import { BadTarget, MAX_WORD_SEARCH, builtInLevel, checkBlocks, checkRows, deletionSpan, findText, listKindOf, normalizeSpans, outlineLevel, paragraphHash, planLists, runsFromOoxml, searchStarts, selectMatch, toFullOffset, toVisibleOffset, visibleText, wordLineBreaks, wordSearchString, } from "./text.mjs";
+import { BadTarget, charLinks, linkOoxml, rawRunsFromOoxml, checkLinkUrl, planLink, MAX_WORD_SEARCH, builtInLevel, checkBlocks, checkRows, deletionSpan, findText, listKindOf, normalizeSpans, outlineLevel, paragraphHash, planLists, runsFromOoxml, searchStarts, selectMatch, toFullOffset, toVisibleOffset, visibleText, wordLineBreaks, wordSearchString, } from "./text.mjs";
 import { jumpIndex, parseCursor } from "./cursor.mjs";
 export class CommandError extends Error {
     code;
@@ -291,17 +291,22 @@ function describe(paras, visible, levels, i, formats) {
     const out = { index: i, text: visible.text[i], style: p.style, level: levels[i], id: p.uniqueLocalId || null };
     return formats && formats.has(i) ? { ...out, ...formats.get(i) } : out;
 }
-/** List membership and runs of paragraphs `indices` (B5). Read syncs only: one for isListItem and
- * the paragraph fonts, one more for list levels and the OOXML of paragraphs that have any bold
- * or italic. A Word that refuses any of it reads without formats instead of failing. */
+/** List membership and runs of paragraphs `indices` (B5). Read syncs only: one for isListItem,
+ * the paragraph fonts and hyperlinks, one more for list levels and the OOXML of paragraphs that
+ * have any bold, italic or link (L1). A Word that refuses any of it reads without formats
+ * instead of failing. */
 async function formatsOf(ctx, paras, indices, visible, levels) {
     const out = new Map();
     if (!indices.length)
         return out;
     try {
+        const hyperlinks = new Map();
         for (const i of indices) {
             paras.items[i].load("isListItem");
             paras.items[i].font.load("bold,italic");
+            const hl = paras.items[i].getRange("Whole").getHyperlinkRanges();
+            hl.load("items/text");
+            hyperlinks.set(i, hl);
         }
         await ctx.sync();
         const lists = [];
@@ -315,7 +320,8 @@ async function formatsOf(ctx, paras, indices, visible, levels) {
                 list.load("levelTypes,isNullObject");
                 lists.push({ i, item, list });
             }
-            if (visible.text[i] && (p.font.bold !== false || p.font.italic !== false))
+            const linked = (hyperlinks.get(i)?.items.length ?? 0) > 0;
+            if (visible.text[i] && (p.font.bold !== false || p.font.italic !== false || linked))
                 xml.push({ i, ooxml: p.getOoxml() });
         }
         if (lists.length || xml.length)
@@ -327,7 +333,7 @@ async function formatsOf(ctx, paras, indices, visible, levels) {
         }
         for (const { i, ooxml } of xml) {
             const runs = runsFromOoxml(ooxml.value);
-            if (!runs || runs.map((r) => r.text).join("") !== visible.text[i] || !runs.some((r) => r.bold || r.italic))
+            if (!runs || runs.map((r) => r.text).join("") !== visible.text[i] || !runs.some((r) => r.bold || r.italic || r.link))
                 continue;
             out.set(i, { ...out.get(i), runs });
         }
@@ -336,6 +342,22 @@ async function formatsOf(ctx, paras, indices, visible, levels) {
         out.clear();
     }
     return out;
+}
+/** The link (or null) of each visible character of `para` (L1), or null when Word's OOXML does
+ * not add up to the visible text. Read syncs only: one for the hyperlink ranges, one more for
+ * the OOXML when there are any. */
+async function paragraphLinks(ctx, para, text) {
+    const hl = para.getRange("Whole").getHyperlinkRanges();
+    hl.load("items/text");
+    await ctx.sync();
+    if (!hl.items.length)
+        return Array.from({ length: text.length }, () => null);
+    const ooxml = para.getOoxml();
+    await ctx.sync();
+    const runs = runsFromOoxml(ooxml.value);
+    if (!runs || runs.map((r) => r.text).join("") !== text)
+        return null;
+    return charLinks(runs);
 }
 /** Text-anchored replace (spec §5 rules 1, 4, 6; A10). Answers per backend.replace_outcome.
  *
@@ -363,8 +385,19 @@ async function replaceText({ Word }, params) {
         const found = await locateText(ctx, paras, visible, needle, occurrence, within);
         if ("refusal" in found)
             return found.refusal;
-        return writeReplacement(ctx, found.range, found.index, needle, replacement, marker);
+        const relink = replacement ? await keptLink(ctx, paras.items[found.index], visible.text[found.index], found.start, found.end) : null;
+        return writeReplacement(ctx, found.range, found.index, needle, replacement, marker, relink);
     });
+}
+/** The link the new text of a replacement is given explicitly (L1), else null: the link of the
+ * replaced text when the target is one whole link, which Range.insertText("Replace") does not
+ * keep. Text replaced inside a link stays in it. Read syncs only. */
+async function keptLink(ctx, para, text, start, end) {
+    const links = await paragraphLinks(ctx, para, text);
+    if (!links || !links[start])
+        return null;
+    const plan = planLink(links, start, end, "#", links[start] ?? null);
+    return Array.isArray(plan) && plan.length === 1 ? plan[0] : null;
 }
 /** The Word range of the one visible-text match a text target names (A10), read syncs only.
  * Returns {index, range}, or a refusal answer ("no_match", "unmappable") when there is not
@@ -398,14 +431,14 @@ async function locateText(ctx, paras, visible, needle, occurrence, within) {
     const k = starts.indexOf(fullStart);
     if (k < 0)
         return { refusal: { status: "unmappable", reason: "the match overlaps another one" } };
-    return { index, range: found.items[k] };
+    return { index, start, end, range: found.items[k] };
 }
 /** Replace `target` in body paragraph `index` and answer "ok" (backend._ok_result).
  *
  * Every write, the replacement and its marker comment, goes into one sync, so
  * one undo removes both (S1, D33). After it, one more read gives the
  * paragraph's new visible text. */
-async function writeReplacement(ctx, target, index, oldText, replacement, marker) {
+async function writeReplacement(ctx, target, index, oldText, replacement, marker, relink = null) {
     const doc = ctx.document;
     // --- writes: nothing below syncs until the single final sync ---
     let comment = null;
@@ -417,6 +450,8 @@ async function writeReplacement(ctx, target, index, oldText, replacement, marker
     }
     else {
         const inserted = target.insertText(replacement, "Replace");
+        if (relink)
+            inserted.hyperlink = relink; // the replaced text was one whole link: keep it (L1)
         if (marker != null)
             comment = inserted.insertComment(marker);
     }
@@ -464,63 +499,79 @@ async function replaceSelection({ Word }, params) {
         doc.load("changeTrackingMode");
         const paras = doc.body.paragraphs;
         paras.load("items/text,items/uniqueLocalId");
-        const sel = doc.getSelection();
-        const inSel = sel.paragraphs;
-        inSel.load("items/uniqueLocalId");
-        await ctx.sync();
-        if (track && !trackingOn(String(doc.changeTrackingMode)))
-            return { status: "tracking_off" };
-        const byId = new Map(paras.items.map((p, i) => [p.uniqueLocalId, i]));
-        const ids = inSel.items.map((p) => byId.get(p.uniqueLocalId));
-        const first = ids[0];
-        let last = ids[ids.length - 1];
-        if (first === undefined || last === undefined) {
-            return { status: "outside", reason: "the selection is not in a body paragraph (header, footer, comment or text box)" };
-        }
-        if (last > first + 1)
-            return { status: "multi" };
-        const before = paras.items[first].getRange("Start").expandToOrNullObject(sel.getRange("Start"));
-        before.load("text,isNullObject");
-        const upto = paras.items[last].getRange("Start").expandToOrNullObject(sel.getRange("End"));
-        upto.load("text,isNullObject");
-        await ctx.sync();
-        if (before.isNullObject || upto.isNullObject) {
-            return { status: "outside", reason: "Word could not measure the selection in its paragraphs" };
-        }
-        const visible = await visibleParagraphs(ctx, paras);
-        const full = visible.full[first];
-        let end = upto.text.length;
-        let cut = false;
-        if (last === first + 1) {
-            if (end !== 0)
-                return { status: "multi" };
-            last = first;
-            end = full.length;
-            cut = true;
-        }
-        else if (end >= full.length) {
-            end = full.length; // up to the paragraph end, maybe with the mark: never replace the mark
-            cut = true;
-        }
-        const start = before.text.length;
-        if (end <= start)
-            return { status: "empty" };
-        if (visible.unsure.has(first)) {
-            return { status: "unmappable", reason: "Word did not report where this paragraph's tracked deletions are" };
-        }
-        if (visible.hidden[first].some(([a, b]) => a < end && b > start)) {
-            return { status: "unmappable", reason: "the selection spans a tracked deletion" };
-        }
-        const oldText = full.slice(start, end);
-        const para = paras.items[first];
-        const target = cut ? sel.getRange("Start").expandTo(para.getRange("Content").getRange("End")) : sel;
-        target.load("text");
-        await ctx.sync();
-        if (target.text !== oldText) {
-            return { status: "unmappable", reason: "Word's selection text differs from the shown text here" };
-        }
-        return writeReplacement(ctx, target, first, oldText, replacement, marker);
+        const found = await locateSelection(ctx, paras, () => track && !trackingOn(String(doc.changeTrackingMode)));
+        if ("refusal" in found)
+            return found.refusal;
+        const relink = replacement
+            ? await keptLink(ctx, paras.items[found.index], found.visible.text[found.index], found.start, found.end)
+            : null;
+        return writeReplacement(ctx, found.range, found.index, found.oldText, replacement, marker, relink);
     });
+}
+/** The selection as it is now, within one body paragraph (B3), read syncs only: its paragraph,
+ * visible start and end, Word range and text, or a refusal answer ("tracking_off", "outside",
+ * "multi", "empty", "unmappable"). `paras` must be queued with items/text,items/uniqueLocalId;
+ * `trackingOff` runs after the first sync. A selection that ends at the start of the next
+ * paragraph, or takes the paragraph mark, is cut back to its paragraph's text. */
+async function locateSelection(ctx, paras, trackingOff) {
+    const sel = ctx.document.getSelection();
+    const inSel = sel.paragraphs;
+    inSel.load("items/uniqueLocalId");
+    await ctx.sync();
+    if (trackingOff())
+        return { refusal: { status: "tracking_off" } };
+    const byId = new Map(paras.items.map((p, i) => [p.uniqueLocalId, i]));
+    const ids = inSel.items.map((p) => byId.get(p.uniqueLocalId));
+    const first = ids[0];
+    let last = ids[ids.length - 1];
+    if (first === undefined || last === undefined) {
+        return { refusal: { status: "outside", reason: "the selection is not in a body paragraph (header, footer, comment or text box)" } };
+    }
+    if (last > first + 1)
+        return { refusal: { status: "multi" } };
+    const before = paras.items[first].getRange("Start").expandToOrNullObject(sel.getRange("Start"));
+    before.load("text,isNullObject");
+    const upto = paras.items[last].getRange("Start").expandToOrNullObject(sel.getRange("End"));
+    upto.load("text,isNullObject");
+    await ctx.sync();
+    if (before.isNullObject || upto.isNullObject) {
+        return { refusal: { status: "outside", reason: "Word could not measure the selection in its paragraphs" } };
+    }
+    const visible = await visibleParagraphs(ctx, paras);
+    const full = visible.full[first];
+    let end = upto.text.length;
+    let cut = false;
+    if (last === first + 1) {
+        if (end !== 0)
+            return { refusal: { status: "multi" } };
+        last = first;
+        end = full.length;
+        cut = true;
+    }
+    else if (end >= full.length) {
+        end = full.length; // up to the paragraph end, maybe with the mark: never replace the mark
+        cut = true;
+    }
+    const start = before.text.length;
+    if (end <= start)
+        return { refusal: { status: "empty" } };
+    if (visible.unsure.has(first)) {
+        return { refusal: { status: "unmappable", reason: "Word did not report where this paragraph's tracked deletions are" } };
+    }
+    const hidden = visible.hidden[first];
+    if (hidden.some(([a, b]) => a < end && b > start)) {
+        return { refusal: { status: "unmappable", reason: "the selection spans a tracked deletion" } };
+    }
+    const oldText = full.slice(start, end);
+    const para = paras.items[first];
+    const range = cut ? sel.getRange("Start").expandTo(para.getRange("Content").getRange("End")) : sel;
+    range.load("text");
+    await ctx.sync();
+    if (range.text !== oldText) {
+        return { refusal: { status: "unmappable", reason: "Word's selection text differs from the shown text here" } };
+    }
+    const vStart = toVisibleOffset(hidden, start);
+    return { index: first, start: vStart, end: vStart + oldText.length, range, oldText, visible };
 }
 commands.replace_selection = replaceSelection;
 /** Insert blocks before/after an anchor paragraph (B5). Answers per backend.insert_outcome.
@@ -633,7 +684,8 @@ async function insertParagraphs({ Word }, params) {
  * further items are added with List.insertParagraph at its end and keep the
  * style they copy. Bold and italic are set where a run has them, and
  * switched off only where the run before had them, so text keeps its
- * style's look otherwise. */
+ * style's look otherwise. Neighbouring runs with one link get one hyperlink
+ * over all of them (L1). */
 function writeBlocks(anchor, where, blocks, bodyStyle) {
     const plan = planLists(blocks);
     const out = [];
@@ -672,6 +724,7 @@ function writeBlocks(anchor, where, blocks, bodyStyle) {
         }
         let bold = false;
         let italic = false;
+        let link = null; // the link being written (L1)
         for (const r of b.runs) {
             if (!r.text)
                 continue;
@@ -682,7 +735,15 @@ function writeBlocks(anchor, where, blocks, bodyStyle) {
                 range.font.italic = r.italic;
             bold = r.bold;
             italic = r.italic;
+            if (link && link.url !== r.link) {
+                link.range.hyperlink = link.url;
+                link = null;
+            }
+            if (r.link)
+                link = link ? { url: link.url, range: link.range.expandTo(range) } : { url: r.link, range };
         }
+        if (link)
+            link.range.hyperlink = link.url;
         out.push(p);
     });
     return out;
@@ -848,6 +909,110 @@ async function setStyle({ Word }, params) {
     });
 }
 commands.set_style = setStyle;
+/* --- links (L1) ------------------------------------------------------------------------ */
+/** Make a text or selection target one link, or remove the links in it (answers per
+ * backend.set_link_outcome).
+ *
+ * One Word.run: read syncs resolve the target (a text target as replace_text,
+ * the selection as replace_selection) and read its paragraph's links from the
+ * OOXML; model.plan_link's rules (planLink) refuse before anything is written.
+ * Then the hyperlink write and the marker comment in one final sync, so one
+ * undo removes both. With tracking on, only adding a link to plain text (see below). */
+async function setLink({ Word }, params) {
+    let url;
+    try {
+        url = params.url == null ? null : checkLinkUrl(params.url);
+    }
+    catch (e) {
+        throw new CommandError("BAD_REQUEST", e.message);
+    }
+    const expect = params.expect_url == null ? null : strParam(params, "expect_url", false);
+    const target = (params.target && typeof params.target === "object" ? params.target : {});
+    if (target.type !== "text" && target.type !== "selection") {
+        throw new CommandError("BAD_REQUEST", "target must be a text or selection target");
+    }
+    const track = params.track !== false;
+    const marker = params.marker == null ? null : strParam(params, "marker", false);
+    return Word.run(async (ctx) => {
+        const doc = ctx.document;
+        doc.load("changeTrackingMode");
+        const paras = doc.body.paragraphs;
+        paras.load("items/text,items/uniqueLocalId");
+        const off = () => track && !trackingOn(String(doc.changeTrackingMode));
+        let found;
+        if (target.type === "text") {
+            await ctx.sync();
+            if (off())
+                return { status: "tracking_off" };
+            const visible = await visibleParagraphs(ctx, paras);
+            const needle = strParam(target, "text", false);
+            const occurrence = target.occurrence == null ? null : intParam(target, "occurrence", null);
+            const located = await locateText(ctx, paras, visible, needle, occurrence, intParam(target, "within_paragraph", null));
+            if ("refusal" in located)
+                return located.refusal;
+            found = { ...located, oldText: needle, visible };
+        }
+        else {
+            const located = await locateSelection(ctx, paras, off);
+            if ("refusal" in located)
+                return located.refusal;
+            found = located;
+        }
+        const { index, start, end, range, oldText, visible } = found;
+        const ooxml = paras.items[index].getOoxml();
+        await ctx.sync();
+        const runs = rawRunsFromOoxml(ooxml.value);
+        if (!runs || runs.map((x) => x.text).join("") !== visible.text[index]) {
+            return { status: "unmappable", reason: "Word did not report this paragraph's runs as it shows its text" };
+        }
+        const plan = planLink(charLinks(runs), start, end, url, expect);
+        if (!Array.isArray(plan))
+            return plan;
+        // Live Word 16.115: with tracking on, Range.hyperlink records only an insertion of the text (a
+        // reject deletes it) and "" removes nothing; rewriting the text keeps an existing link's field
+        // around it. So with tracking on only a new link is written, by rewriting its plain text inside
+        // one HYPERLINK field (a deletion plus an insertion). Untracked, Range.hyperlink does it all.
+        const tracking = trackingOn(String(doc.changeTrackingMode));
+        if (tracking && plan.length) {
+            return { status: "unsupported", reason: "Word cannot track changing or removing an existing link" };
+        }
+        // --- writes: nothing below syncs until the single final sync ---
+        let written = range;
+        if (tracking)
+            written = range.insertOoxml(linkOoxml(runs, start, end, url), "Replace");
+        else
+            range.hyperlink = url ?? "";
+        let comment = null;
+        if (marker != null) {
+            comment = written.insertComment(marker);
+            comment.load("id");
+        }
+        doc.load("changeTrackingMode");
+        await ctx.sync();
+        // --- reads only from here ---
+        const after = doc.body.paragraphs;
+        after.load(PARA_FIELDS);
+        await ctx.sync();
+        const now = await visibleParagraphs(ctx, after);
+        const levels = await outlineLevels(ctx, after);
+        const formats = await formatsOf(ctx, after, [index], now, levels);
+        const p = after.items[index];
+        return {
+            status: "ok",
+            paragraph: index,
+            old_text: oldText,
+            text: now.text[index],
+            style: p.style,
+            level: levels[index],
+            id: p.uniqueLocalId || null,
+            runs: formats.get(index)?.runs ?? [],
+            tracked: trackingOn(String(doc.changeTrackingMode)),
+            old_links: plan,
+            marker_id: comment ? comment.id : null,
+        };
+    });
+}
+commands.set_link = setLink;
 /* --- comments (B7) ------------------------------------------------------------------- */
 function isoDate(value) {
     if (value instanceof Date)

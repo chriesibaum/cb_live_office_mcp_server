@@ -37,6 +37,7 @@ function fakeWord(texts, { mode = "TrackAll", searchSees = null, misreport = fal
       load() {},
       paragraphs: { items: [para], load() {} },
       getRange(where) { return { pos: where === "Start" ? start : end }; },
+      getHyperlinkRanges() { return { items: [], load() {} }; },
       intersectWithOrNullObject() { return { ...range(para, start, end), isNullObject: false }; },
       insertText(value, where) {
         assert.equal(where, "Replace");
@@ -146,10 +147,10 @@ test("tracked replace: edit and marker go into one final sync, nothing before it
     status: "ok", paragraph: 0, old_text: "cat", text: "The tiger sat.", style: "Normal", level: 0,
     id: "P0", tracked: true, marker_id: "C1",
   });
-  // read: paragraphs, tracked changes (none), search; the write sync; the read-back finds the new
-  // deletion: paragraphs, tracked changes, their paragraphs, their positions
-  assert.equal(Word.state.syncs, 8);
-  assert.deepEqual(Word.state.writes, [{ op: "insertText", sync: 3 }, { op: "insertComment", sync: 3 }]);
+  // read: paragraphs, tracked changes (none), search, hyperlinks (none); the write sync; the
+  // read-back finds the new deletion: paragraphs, tracked changes, their paragraphs, their positions
+  assert.equal(Word.state.syncs, 9);
+  assert.deepEqual(Word.state.writes, [{ op: "insertText", sync: 4 }, { op: "insertComment", sync: 4 }]);
   assert.deepEqual(Word.state.comments.map((c) => [c.text, c.anchor]), [[MARKER, "tiger"]]);
   assert.deepEqual(Word.state.revisions, [{ deleted: "cat", added: "tiger" }]);
   assert.equal(Word.state.modeWrites, 0);
