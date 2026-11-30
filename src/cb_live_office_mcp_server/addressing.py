@@ -24,10 +24,9 @@ def check_tracking(document: str, track: bool, tracking_on: bool) -> None:
     if track and not tracking_on:
         raise OfficeError(
             ErrorCode.TRACKING_OFF,
-            f"track changes is off in {document}",
+            "track changes is off in this document",  # `document` is the editor's key, not the agent's id
             hint="Ask the user to turn on track changes, or to allow an untracked edit "
             "(retry with track=false).",
-            details={"document": document},
         )
 
 

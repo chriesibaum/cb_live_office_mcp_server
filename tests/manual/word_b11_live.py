@@ -7,7 +7,7 @@ each step it asks you to compare the pane's "Agent sessions" list. The pane
 must show both same-named sessions apart (UUID prefix), tool, document id,
 outcome and time, and drop the disconnected one. The document is only read.
 
-Run (macOS, after `cb-live-office dev-word-setup`; stop any running daemon first):
+Run (macOS, after `cb-live-office setup`; stop any running daemon first):
     CB_LIVE_OFFICE_WRITER=0 uv run python tests/manual/word_b11_live.py
 then open any Word document with Track Changes on (otherwise the replace fails with
 TRACKING_OFF, not a conflict) and the cb-live-office task pane.

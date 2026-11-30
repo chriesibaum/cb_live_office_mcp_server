@@ -15,9 +15,7 @@ from pathlib import Path
 from . import __version__
 from .model import DEFAULT_AGENT_LABEL, AgentSettings
 
-_PENDING = {
-    "setup": "C2/C3",
-}
+_PENDING: dict[str, str] = {}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -62,12 +60,10 @@ def build_parser() -> argparse.ArgumentParser:
     overview = sub.add_parser("status", help="show connected editors, documents and agent sessions")
     overview.add_argument("--json", action="store_true", help="print machine-readable JSON")
     overview.add_argument("--runtime-dir", type=Path, help=argparse.SUPPRESS)
-    sub.add_parser("setup", help="install the certificate, Word add-in and LibreOffice extension")
-    # Interim, macOS only, until C2: what a live A5 check needs.
-    dev = sub.add_parser(
-        "dev-word-setup", help="interim (macOS): trust the localhost certificate, sideload the Word add-in"
-    )
-    dev.add_argument("--no-trust", action="store_true", help="skip trusting the local CA")
+    setup = sub.add_parser("setup", help="install the certificate, Word add-in and LibreOffice extension")
+    setup.add_argument("-y", "--yes", action="store_true", help="answer yes to every question")
+    setup.add_argument("--uninstall", action="store_true",
+                       help="remove what setup installed (login item, extension, add-in, certificate, config)")
     dev_lo = sub.add_parser(
         "dev-writer-setup", help="interim: build the LibreOffice extension and hand it to LibreOffice to install"
     )
@@ -88,8 +84,8 @@ def main(argv: list[str] | None = None) -> int:
         return _status(args.runtime_dir, args.json)
     if name == "daemon stop":
         return _daemon_stop(args.runtime_dir)
-    if name == "dev-word-setup":
-        return _dev_word_setup(not args.no_trust)
+    if name == "setup":
+        return _setup(args.yes, args.uninstall)
     if name == "dev-writer-setup":
         return _dev_writer_setup(args.build_only)
     print(f"cb-live-office {name}: not implemented yet (backlog {_PENDING[name]})", file=sys.stderr)
@@ -196,39 +192,44 @@ def _daemon_stop(runtime_dir: Path | None) -> int:
     return 0
 
 
-def _dev_word_setup(trust: bool) -> int:
-    """macOS: create and trust the localhost certificate, sideload the manifest.
+def _setup(yes: bool, uninstall: bool = False) -> int:
+    """Word (C2), LibreOffice (C3) and the daemon's launchd agent (C4), macOS so far.
 
-    Interim helper for checking A5 in real Word; `cb-live-office setup` (C2)
-    replaces it with proper error handling and Windows support.
+    Every part runs even if an earlier one fails; `uninstall` undoes them
+    (`uninstall.py`). Exit 0 when done, 1 when a step
+    failed (manual steps on stderr), 2 when this platform is not supported yet.
     """
-    import os
-    import subprocess
-
-    from . import certs, manifest, word
+    from . import setup
 
     if sys.platform != "darwin":
-        print("dev-word-setup supports macOS only (see backlog C2)", file=sys.stderr)
+        print(f"cb-live-office setup: not implemented yet on {sys.platform} (backlog C2/C3)", file=sys.stderr)
         return 2
-    paths = certs.ensure_certs(certs.default_cert_paths())
-    print(f"certificate: {paths.cert}")
-    if certs.is_trusted(paths):
-        print("trusted:     yes")
-    elif trust:
-        print("trusting the local CA (macOS asks for your login password)...")
-        if subprocess.run(certs.trust_command(paths)).returncode != 0 or not certs.is_trusted(paths):
-            print("trusting the CA failed; run manually:\n  " + " ".join(certs.trust_command(paths)),
-                  file=sys.stderr)
-            return 1
-        print("trusted:     yes")
-    else:
-        print("trusted:     no (run without --no-trust)")
-    port = int(os.environ.get(word.ENV_WORD_PORT) or word.DEFAULT_PORT)
-    target = manifest.sideload_macos(f"https://localhost:{port}")
-    print(f"manifest:    {target}")
-    print("Restart Word, then Home › Add-ins › More Add-ins › My Add-ins › Developer Add-ins › "
-          f"{manifest.DISPLAY_NAME}.")
-    return 0
+    ask = (lambda _q: True) if yes else setup.ask_tty
+    if uninstall:
+        from .uninstall import uninstall_macos
+
+        failures = uninstall_macos(ask=ask)
+        sys.stdout.flush()
+        for exc in failures:
+            print(exc.render(), file=sys.stderr)
+        return 1 if failures else 0
+    failed = False
+    word = setup.MacSystem()
+
+    def daemon() -> None:
+        if word.find_word() is not None:  # only the Word pane needs a daemon before any agent runs
+            setup.setup_daemon_macos(ask=ask)
+
+    for part in (lambda: setup.setup_word_macos(base_url=setup.base_url(), system=word, ask=ask),
+                 lambda: setup.setup_libreoffice_macos(ask=ask),
+                 daemon):
+        try:
+            part()
+        except setup.SetupFailed as exc:
+            sys.stdout.flush()
+            print(exc.render(), file=sys.stderr)
+            failed = True
+    return 1 if failed else 0
 
 
 def _dev_writer_setup(build_only: bool) -> int:

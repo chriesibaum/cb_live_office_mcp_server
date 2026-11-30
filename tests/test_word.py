@@ -219,15 +219,28 @@ async def test_listens_on_loopback_only(backend):
     assert {s.getsockname()[0] for s in backend._server.sockets} == {"127.0.0.1"}
 
 
-def test_manifest_points_word_at_the_daemon(tmp_path):
+def test_manifest_points_word_at_the_daemon():
     xml = manifest.render_manifest("https://localhost:47830")
     ns = {"o": "http://schemas.microsoft.com/office/appforoffice/1.1"}
     root = ET.fromstring(xml)
     assert root.find("o:Id", ns).text == manifest.ADDIN_ID
     assert root.find("o:DefaultSettings/o:SourceLocation", ns).get("DefaultValue") == \
         "https://localhost:47830/taskpane.html"
-    target = manifest.sideload_macos("https://localhost:47830", wef_dir=tmp_path / "wef")
-    assert target.read_text() == xml
+
+
+def test_manifest_adds_home_tab_button():
+    xml = manifest.render_manifest("https://localhost:47830")
+    ns = {"v": "http://schemas.microsoft.com/office/taskpaneappversionoverrides",
+          "bt": "http://schemas.microsoft.com/office/officeappbasictypes/1.0"}
+    root = ET.fromstring(xml)
+    tab = root.find(".//v:ExtensionPoint/v:OfficeTab", ns)
+    assert tab.get("id") == "TabHome"
+    action = tab.find(".//v:Control/v:Action", ns)
+    url_id = action.find("v:SourceLocation", ns).get("resid")
+    urls = {u.get("id"): u.get("DefaultValue") for u in root.iter(f"{{{ns['bt']}}}Url")}
+    assert urls[url_id] == "https://localhost:47830/taskpane.html"
+    images = [i.get("DefaultValue") for i in root.iter(f"{{{ns['bt']}}}Image") if i.get("id")]
+    assert all(u.startswith("https://localhost:47830/assets/icon-") for u in images)
 
 
 def test_certificate_files_are_private(cert_paths):

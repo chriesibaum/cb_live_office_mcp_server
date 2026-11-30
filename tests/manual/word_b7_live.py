@@ -6,7 +6,7 @@ bridge waits for a task pane, writes a small document through AppleScript
 per check. If AppleScript cannot plant a comment of the user's, that check
 is skipped.
 
-Run (macOS, after `cb-live-office dev-word-setup`; stop any running daemon first):
+Run (macOS, after `cb-live-office setup`; stop any running daemon first):
     CB_LIVE_OFFICE_WRITER=0 uv run python tests/manual/word_b7_live.py
 then open a new blank Word document and the cb-live-office task pane. The
 script overwrites that document's text, so use a throw-away document.

@@ -50,7 +50,7 @@ CONNECT_HINT: dict[Editor, str] = {
 ANY_CONNECT_HINT = (
     "Ask the user to open the CB Live Office task pane in the Word document (Home › Add-ins; "
     "it stores nothing in the document), or to start LibreOffice with the cb-live-office "
-    "extension installed."
+    "extension installed (cb-live-office setup)."
 )
 
 

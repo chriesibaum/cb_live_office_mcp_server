@@ -573,6 +573,44 @@ async def test_blocked_main_thread_gives_editor_busy_from_the_helper(helper, off
     assert "dialog" in err.hint
 
 
+async def test_request_given_up_as_busy_never_runs_later(helper, office, backend, monkeypatch):
+    """v0.2 gate: an edit answered with EDITOR_BUSY must not land when the dialog closes."""
+    office.docs.append(sample_doc())
+    server = helper.start()
+    await backend.list_documents()
+    ran = []
+    real = server.methods.call
+    monkeypatch.setattr(server.methods, "call", lambda method, params: (ran.append(method), real(method, params))[1])
+    monkeypatch.setattr(helper.mod, "MAIN_THREAD_TIMEOUT", 0.2)
+    office.hold.clear()  # a modal dialog
+    err = await office_error(backend.get_track_changes("1"))
+    assert err.code is ErrorCode.EDITOR_BUSY
+    office.hold.set()
+    await backend.list_documents()  # the main thread has caught up
+    assert ran == ["list_documents"]
+
+
+async def test_requests_past_the_daemons_deadline_never_run(helper, office, backend, monkeypatch):
+    """v0.2 gate: a request the daemon gave up on (EDITOR_BUSY) does not run once LibreOffice is free,
+    neither the one waiting for the main thread nor the one queued behind it on the connection."""
+    office.docs.append(sample_doc())
+    server = helper.start()
+    await backend.list_documents()
+    ran = []
+    real = server.methods.call
+    monkeypatch.setattr(server.methods, "call", lambda method, params: (ran.append(method), real(method, params))[1])
+    backend.call_timeout = 1.0  # the helper's own 20 s would answer far too late
+    office.hold.clear()
+    errors = await asyncio.gather(office_error(backend.get_track_changes("1")),
+                                  office_error(backend.get_paragraphs("1")))
+    assert [e.code for e in errors] == [ErrorCode.EDITOR_BUSY] * 2
+    await asyncio.sleep(0.2)
+    office.hold.set()
+    backend.call_timeout = 5.0
+    await backend.list_documents()
+    assert ran == ["list_documents"]
+
+
 async def test_helper_not_answering_gives_editor_busy_from_the_daemon(helper, office, backend, monkeypatch):
     office.docs.append(sample_doc())
     helper.start()

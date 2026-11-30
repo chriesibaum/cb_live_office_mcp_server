@@ -1,10 +1,10 @@
 """The shared per-user daemon (spec §4.1).
 
-Shims connect over the user-only socket from `ipc`, say `hello` once with
+Shims connect over the user-only socket (named pipe on Windows) from `ipc`, say `hello` once with
 their session UUID and name, then discover and call tools. A session lives
 exactly as long as its shim connection.
 
-Single instance: the daemon holds an exclusive `flock` on `daemon.lock` for
+Single instance: the daemon holds an exclusive lock (`flock`; `msvcrt.locking` on Windows) on `daemon.lock` for
 its whole life. When two shims start at once they may both spawn a daemon;
 the one that loses the lock exits immediately and both shims connect to the
 winner. Holding the lock also makes it safe to remove a stale socket file.
@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import fcntl
 import json
 import logging
 import os
@@ -40,7 +39,7 @@ from . import __version__, protocol
 from .backend import Backend
 from .cursor import CursorBoard
 from .errors import InvalidRequest, OfficeError
-from .ipc import RuntimePaths, bind_socket, ensure_runtime_dir, is_same_user
+from .ipc import IS_WINDOWS, IpcServer, RuntimePaths, ensure_runtime_dir, peer_is_same_user, start_server, try_lock
 from .model import AgentSettings
 from .registry import DocumentRegistry
 from .tools import ToolSet
@@ -146,7 +145,7 @@ class Daemon:
         self.exit_reason: str | None = None  # "idle", "stop" or "signal"
         self._editors: set[str] = set()
         self._connections: set[_Connection] = set()
-        self._server: asyncio.Server | None = None
+        self._server: IpcServer | None = None
         self._stopped = asyncio.Event()
         self._idle_handle: asyncio.TimerHandle | None = None
 
@@ -170,8 +169,7 @@ class Daemon:
     # --- lifecycle ---------------------------------------------------------
 
     async def start(self) -> None:
-        sock = bind_socket(self.paths)
-        self._server = await asyncio.start_unix_server(self._handle, sock=sock, limit=STREAM_LIMIT)
+        self._server = await start_server(self.paths, self._handle, limit=STREAM_LIMIT)
         self.started_at = time.time()
         for backend in self.registry.backends:
             start = getattr(backend, "start", None)
@@ -180,7 +178,7 @@ class Daemon:
         self._sessions_changed()
         log.info(
             "daemon %s listening on %s (pid %d, idle timeout %s)",
-            __version__, self.paths.socket, os.getpid(),
+            __version__, self.paths.address, os.getpid(),
             f"{self.idle_timeout:g}s" if self.idle_timeout else "off",
         )
         self._update_idle()
@@ -210,10 +208,8 @@ class Daemon:
             self._server.close()
             for conn in list(self._connections):
                 conn.writer.close()
-            await self._server.wait_closed()
+            await self._server.wait_closed()  # also removes the Unix socket file
             self._server = None
-            with contextlib.suppress(FileNotFoundError):
-                self.paths.socket.unlink()
 
     # --- idle timer --------------------------------------------------------
 
@@ -264,7 +260,7 @@ class Daemon:
             "pid": os.getpid(),
             "version": __version__,
             "protocol": protocol.PROTOCOL_VERSION,
-            "socket": str(self.paths.socket),
+            "socket": self.paths.address,
             "started_at": self.started_at,
             "idle_timeout": self.idle_timeout,
             "idle_since": self.idle_since,
@@ -278,8 +274,7 @@ class Daemon:
     # --- connections -------------------------------------------------------
 
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        sock = writer.get_extra_info("socket")
-        if sock is not None and not is_same_user(sock):
+        if not peer_is_same_user(writer):
             log.warning("rejected connection from another user")
             writer.close()
             return
@@ -447,14 +442,12 @@ def _acquire_lock(paths: RuntimePaths, grace: float = 0.5) -> IO[str] | None:
     handle = os.fdopen(fd, "r+")
     deadline = time.monotonic() + grace
     while True:
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if try_lock(handle):
             break
-        except BlockingIOError:
-            if time.monotonic() >= deadline:
-                handle.close()
-                return None
-            time.sleep(0.02)
+        if time.monotonic() >= deadline:
+            handle.close()
+            return None
+        time.sleep(0.02)
     handle.truncate(0)
     handle.write(f"{os.getpid()}\n")
     handle.flush()
@@ -482,7 +475,9 @@ def default_backends(paths: RuntimePaths) -> list[Backend]:
             log.warning("ignoring invalid %s", word.ENV_WORD_PORT)
             port = word.DEFAULT_PORT
         backends.append(word.WordBackend(default_cert_paths(), port=port))
-    if os.environ.get("CB_LIVE_OFFICE_WRITER", "1") != "0":
+    if IS_WINDOWS and os.environ.get("CB_LIVE_OFFICE_WRITER", "1") != "0":
+        log.info("LibreOffice Writer on Windows is not supported yet (C3)")
+    elif os.environ.get("CB_LIVE_OFFICE_WRITER", "1") != "0":
         from . import writer
 
         backends.append(writer.WriterBackend(writer.helper_socket(paths)))
@@ -498,6 +493,19 @@ def default_backends(paths: RuntimePaths) -> list[Backend]:
         )
         backends.append(fake)
     return backends
+
+
+def _install_signal_handlers(loop: asyncio.AbstractEventLoop, daemon: Daemon) -> None:
+    if not IS_WINDOWS:
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            loop.add_signal_handler(sig, daemon.stop, "signal")
+        return
+    # No add_signal_handler on Windows: Ctrl+C/Ctrl+Break arrive on the main
+    # thread; hand them to the loop. A detached daemon has no console, so
+    # `daemon stop` uses the `stop` request (or TerminateProcess) instead.
+    for sig in (signal.SIGINT, getattr(signal, "SIGBREAK", None)):
+        if sig is not None:
+            signal.signal(sig, lambda *_: loop.call_soon_threadsafe(daemon.stop, "signal"))
 
 
 def run(
@@ -525,8 +533,7 @@ def run(
 
         async def main() -> None:
             loop = asyncio.get_running_loop()
-            for sig in (signal.SIGTERM, signal.SIGINT):
-                loop.add_signal_handler(sig, daemon.stop, "signal")
+            _install_signal_handlers(loop, daemon)
             await daemon.serve_forever()
 
         asyncio.run(main())

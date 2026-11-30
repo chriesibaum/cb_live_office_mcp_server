@@ -93,6 +93,14 @@ SOCKET_NAME = "lo-helper.sock"
 ENV_RUNTIME_DIR = "CB_LIVE_OFFICE_RUNTIME_DIR"
 ENV_TESTING = "CB_LIVE_OFFICE_HELPER_TESTING"
 MAIN_THREAD_TIMEOUT = 20.0  # below the daemon's call timeout, so the daemon sees EDITOR_BUSY
+DEADLINE_MARGIN = 0.5  # seconds: answer before the daemon's own timeout fires
+ENV_MAIN_THREAD_TIMEOUT = "CB_LIVE_OFFICE_HELPER_MAIN_TIMEOUT"  # live tests only (with ENV_TESTING)
+
+
+def _main_thread_timeout():
+    if os.environ.get(ENV_TESTING) == "1" and os.environ.get(ENV_MAIN_THREAD_TIMEOUT):
+        return float(os.environ[ENV_MAIN_THREAD_TIMEOUT])
+    return MAIN_THREAD_TIMEOUT
 MAX_LINE = 1024 * 1024
 _MAX_SOCKET_PATH = 100
 
@@ -1402,6 +1410,11 @@ class Methods:
         key = _str(params, "doc")
         return {"cleared": self.office.clear_status(key)}
 
+    def test_block(self, params):
+        """Block the main thread like a modal dialog does (no nested event loop)."""
+        time.sleep(float(params["seconds"]))
+        return True
+
     def test_undo(self, params):
         doc = self.office.find(_str(params, "doc"))
         doc.getUndoManager().undo()
@@ -1722,19 +1735,36 @@ def _str(params, name):
 
 
 class _MainThreadCall(unohelper.Base, XCallback):
+    """One request on the main thread. Once the caller gave up (EDITOR_BUSY), it never runs:
+    an edit reported as busy must not land when the dialog closes."""
+
     def __init__(self, fn):
         self.fn = fn
         self.result = None
         self.error = None
         self.done = threading.Event()
+        self._lock = threading.Lock()
+        self._state = "queued"  # -> "running" | "cancelled"
 
     def notify(self, _data):
+        with self._lock:
+            if self._state == "cancelled":
+                return
+            self._state = "running"
         try:
             self.result = self.fn()
         except BaseException as exc:  # noqa: BLE001  (reported to the caller)
             self.error = exc
         finally:
             self.done.set()
+
+    def cancel(self):
+        """False when it already runs; then the caller waits for it."""
+        with self._lock:
+            if self._state == "queued":
+                self._state = "cancelled"
+                return True
+            return False
 
 
 class _Connection:
@@ -1902,7 +1932,10 @@ class Server(unohelper.Base, XDocumentEventListener, XTerminateListener):
         except (ValueError, KeyError, TypeError, AttributeError):
             return {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "malformed request"}}
         try:
-            result = self._on_main_thread(lambda: self.methods.call(method, params))
+            deadline = request.get("deadline")
+            if not isinstance(deadline, (int, float)) or isinstance(deadline, bool):
+                deadline = None
+            result = self._on_main_thread(lambda: self.methods.call(method, params), deadline)
             return {"jsonrpc": "2.0", "id": rid, "result": result}
         except RpcError as e:
             error = {"code": e.code, "message": e.message}
@@ -1914,13 +1947,22 @@ class Server(unohelper.Base, XDocumentEventListener, XTerminateListener):
                 "code": -32603, "message": f"{type(e).__name__}: {e}",
                 "data": {"traceback": traceback.format_exc(limit=8)}}}
 
-    def _on_main_thread(self, fn):
+    def _on_main_thread(self, fn, deadline=None):
+        """`deadline` (epoch seconds): when the daemon stops waiting. Work never starts after it,
+        so a request the daemon already answered with EDITOR_BUSY cannot write later."""
+        timeout = _main_thread_timeout()
+        if deadline is not None:
+            timeout = min(timeout, deadline - time.time() - DEADLINE_MARGIN)
+            if timeout <= 0:
+                raise RpcError(-32040, "the request waited too long behind a busy LibreOffice", "EDITOR_BUSY")
         callback = self.ctx.ServiceManager.createInstanceWithContext("com.sun.star.awt.AsyncCallback", self.ctx)
         call = _MainThreadCall(fn)
         callback.addCallback(call, None)
-        if not call.done.wait(MAIN_THREAD_TIMEOUT):
-            raise RpcError(-32040, f"LibreOffice did not run the request within {MAIN_THREAD_TIMEOUT:g}s",
-                           "EDITOR_BUSY")
+        if not call.done.wait(timeout):
+            if call.cancel():
+                raise RpcError(-32040, f"LibreOffice did not run the request within {timeout:g}s",
+                               "EDITOR_BUSY")
+            call.done.wait()  # it started just now; its answer is the truth
         if call.error is not None:
             raise call.error
         return call.result

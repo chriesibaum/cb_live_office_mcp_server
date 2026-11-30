@@ -33,6 +33,7 @@ import itertools
 import json
 import logging
 import re
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Literal
@@ -384,8 +385,10 @@ class WriterBackend:
         fut: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
         conn.pending[rid] = fut
         try:
-            conn.writer.write(json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": params}).encode()
-                              + b"\n")
+            # `deadline`: the helper never starts the work after it (v0.2 gate: no late writes after EDITOR_BUSY).
+            request = {"jsonrpc": "2.0", "id": rid, "method": method, "params": params,
+                       "deadline": time.time() + timeout}
+            conn.writer.write(json.dumps(request).encode() + b"\n")
             await conn.writer.drain()
             msg = await asyncio.wait_for(fut, timeout)
         except ConnectionError:

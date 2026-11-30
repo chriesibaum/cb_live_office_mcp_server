@@ -1,7 +1,8 @@
 """A6 against a real LibreOffice: the extension, its helper and the Writer backend.
 
 Runs an isolated headless soffice with a throw-away profile (`lo_harness`).
-Skipped when LibreOffice is not installed or `CB_LIVE_OFFICE_LO_TESTS=0`.
+Skipped when LibreOffice is not installed or `CB_LIVE_OFFICE_LO_TESTS=0`;
+`CB_LIVE_OFFICE_LO_TESTS=1` (CI) turns a missing LibreOffice into a failure.
 """
 
 from __future__ import annotations
@@ -25,10 +26,12 @@ from .conftest import RawClient, wait_until
 from .lo_harness import FIXTURES, LibreOffice, LibreOfficeUnavailable, make_profile
 
 SOFFICE = lo_extension.find_soffice()
+LO_TESTS = os.environ.get("CB_LIVE_OFFICE_LO_TESTS")
 
 pytestmark = [
-    pytest.mark.skipif(SOFFICE is None or not SOFFICE.exists(), reason="LibreOffice is not installed"),
-    pytest.mark.skipif(os.environ.get("CB_LIVE_OFFICE_LO_TESTS") == "0", reason="CB_LIVE_OFFICE_LO_TESTS=0"),
+    pytest.mark.skipif((SOFFICE is None or not SOFFICE.exists()) and LO_TESTS != "1",
+                       reason="LibreOffice is not installed"),
+    pytest.mark.skipif(LO_TESTS == "0", reason="CB_LIVE_OFFICE_LO_TESTS=0"),
 ]
 
 FIXTURE = FIXTURES / "a6.fodt"
@@ -36,6 +39,8 @@ FIXTURE = FIXTURES / "a6.fodt"
 
 @pytest.fixture(scope="module")
 def profile():
+    if SOFFICE is None or not SOFFICE.exists():
+        pytest.fail(f"CB_LIVE_OFFICE_LO_TESTS=1 but LibreOffice is not installed ({SOFFICE})")
     root = Path(tempfile.mkdtemp(prefix="cblo-lo-", dir="/tmp"))
     try:
         yield make_profile(root, SOFFICE)
@@ -954,3 +959,226 @@ async def test_b10_cursor_clears_after_idle_while_the_edit_still_runs(b1_lo, dae
         assert loop.time() - shown_at < 1.5
         await b10_status_cleared(b1_lo, timeout=1)
     assert await b10_snapshot(b1_lo) == before
+
+
+# --- C5: user and agents edit at the same time ---------------------------------------------
+
+
+async def test_c5_user_edit_after_the_read_refuses_every_stale_write(b1_lo, daemon):
+    """The user types into a paragraph between the agent's read and its edits: each
+    paragraph-targeted tool is refused, text-anchored edits see the live text, nothing is lost."""
+    stale = (await json_paras(daemon))[3]  # "Run the installer."
+    guard = {"document": "lo1", "paragraph": 3, "expect_hash": stale.hash, "id": stale.id}
+    await b1_lo("test_user", op="type_at_end", paragraph=3, text=" Then restart")
+    await b1_lo("test_user", op="delete", paragraph=7, track=False)  # "Summary text."
+    live = await body(daemon)
+    state = await b1_lo("test_state")
+    for tool, extra in (
+        ("delete_paragraphs", {}),
+        ("set_style", {"style": "Heading 1", "track": False}),
+        ("insert_paragraphs", {"content": "x", "position": "after"}),
+        ("add_comment", {"text": "x"}),
+    ):
+        err = await office_error(daemon.tools.call(tool, {**guard, **extra}))
+        assert err.code is ErrorCode.CONFLICT_CHANGED, tool
+    err = await office_error(replace(daemon, old="Summary text", new="x"))  # the user deleted it
+    assert err.code is ErrorCode.CONFLICT_NOT_FOUND
+    err = await office_error(replace(daemon, old="installer", new="setup"))  # also in paragraph 5
+    assert err.code is ErrorCode.AMBIGUOUS
+    assert await body(daemon) == live and live[3] == "Run the installer. Then restart"
+    assert (await b1_lo("test_state"))["undo"] == state["undo"] and await b1_lo("test_comments") == []
+
+    # Re-read, then the edit goes through and keeps the user's words.
+    fresh = (await json_paras(daemon))[3]
+    await daemon.tools.call("delete_paragraphs", {**guard, "expect_hash": fresh.hash, "id": fresh.id})
+    await b1_lo("test_undo")
+    assert await body(daemon) == live
+
+
+async def test_c5_two_agents_on_one_paragraph_one_wins_one_conflicts(b1_lo, daemon):
+    from cb_live_office_mcp_server.model import AgentSettings
+
+    para = (await json_paras(daemon))[7]  # "Summary text."
+    undo = len((await b1_lo("test_state"))["undo"])
+    calvin = replace(daemon, AgentSettings("Calvin"), old="Summary text.", new="Short summary.")
+    hobbes = daemon.tools.call("delete_paragraphs", {"document": "lo1", "paragraph": 7, "expect_hash": para.hash,
+                                                     "id": para.id}, AgentSettings("Hobbes"))
+    results = await asyncio.gather(calvin, hobbes, return_exceptions=True)
+    errors = [r for r in results if isinstance(r, OfficeError)]
+    assert len(errors) == 1 and errors[0].code in (ErrorCode.CONFLICT_CHANGED, ErrorCode.CONFLICT_NOT_FOUND)
+    assert not any(isinstance(r, BaseException) and not isinstance(r, OfficeError) for r in results)
+    [marker] = await b1_lo("test_comments")
+    winner = "Calvin" if isinstance(results[1], OfficeError) else "Hobbes"
+    assert marker["content"] == f"[{winner}] edited"
+    assert len((await b1_lo("test_state"))["undo"]) == undo + 1  # only the winner's edit
+
+
+async def test_c5_shared_undo_stack_with_the_user(b1_lo, daemon):
+    """Agent and user share one undo stack: the user's later typing is undone first."""
+    before = await body(daemon)
+    await replace(daemon, old="Summary text.", new="Short summary.")
+    await b1_lo("test_user", op="type_at_end", paragraph=9, text=" More.")
+    assert (await body(daemon))[9] == "Last paragraph. More."
+    await b1_lo("test_undo")
+    after_one = await body(daemon)
+    assert after_one[9] == "Last paragraph." and after_one[7] == "Short summary."
+    await b1_lo("test_undo")
+    assert await body(daemon) == before and await b1_lo("test_comments") == []
+
+
+# --- C7: local-only boundary in a real LibreOffice ------------------------------------------
+
+
+def lsof(*args: str) -> str:
+    import subprocess
+
+    res = subprocess.run(["lsof", "-nP", *args], capture_output=True, text=True)
+    return res.stdout  # exit 1 with no output means nothing matched
+
+
+@pytest.mark.skipif(shutil.which("lsof") is None, reason="needs lsof")
+async def test_c7_libreoffice_opens_no_network_listener_and_the_helper_socket_is_private(libreoffice, daemon):
+    import stat
+
+    await asyncio.to_thread(libreoffice.start, FIXTURE)
+    assert await open_documents(daemon)
+    await daemon.tools.call("read", {"document": "lo1"})
+    # No TCP/UDP listener in soffice: the helper is in-process, no UNO acceptor (no --accept).
+    assert lsof("-a", "-p", str(libreoffice.pid), "-iTCP", "-sTCP:LISTEN") == ""
+    assert lsof("-a", "-p", str(libreoffice.pid), "-iUDP") == ""
+    sock = libreoffice.socket
+    st = os.stat(sock)
+    assert stat.S_ISSOCK(st.st_mode) and stat.S_IMODE(st.st_mode) == 0o600 and st.st_uid == os.getuid()
+    st = os.stat(sock.parent)
+    assert stat.S_IMODE(st.st_mode) == 0o700 and st.st_uid == os.getuid()
+    assert str(sock) in lsof("-a", "-p", str(libreoffice.pid), "-U")  # soffice owns that socket
+
+
+async def test_c7_tools_never_write_the_document_file(libreoffice, daemon, monkeypatch, tmp_path):
+    """Every write tool on a saved file: the file on disk stays byte-for-byte the same."""
+    from cb_live_office_mcp_server.model import AgentSettings
+
+    monkeypatch.setenv("CB_LIVE_OFFICE_HELPER_TESTING", "1")
+    doc = tmp_path / "c7.fodt"
+    shutil.copyfile(B1_FIXTURE, doc)
+    before = (doc.read_bytes(), doc.stat().st_mtime_ns)
+    await asyncio.to_thread(libreoffice.start, doc, as_new=False)
+    [listed] = await open_documents(daemon)
+    key = daemon.registry.resolve(listed.id).key
+    backend = backend_of(daemon)
+
+    async def probe(method, **params):
+        return await backend._call(method, {"doc": key, **params})
+
+    target = {"document": listed.id}
+    await daemon.tools.call("replace_text", {**target, "old": "Summary text.", "new": "Short summary."},
+                            AgentSettings())
+    paras = (await daemon.tools.call("read", {**target, "format": "json"}))["paragraphs"]
+    await daemon.tools.call("insert_paragraphs", {**target, "content": "Added **here**.", "position": "after",
+                                                  "paragraph": 1, "expect_hash": paras[1].hash, "id": paras[1].id})
+    paras = (await daemon.tools.call("read", {**target, "format": "json"}))["paragraphs"]
+    await daemon.tools.call("set_style", {**target, "style": "Heading 2", "paragraph": 2, "track": False,
+                                          "expect_hash": paras[2].hash, "id": paras[2].id})
+    paras = (await daemon.tools.call("read", {**target, "format": "json"}))["paragraphs"]
+    await daemon.tools.call("delete_paragraphs", {**target, "paragraph": 2, "expect_hash": paras[2].hash,
+                                                  "id": paras[2].id})
+    c = await daemon.tools.call("add_comment", {**target, "text": "Check.", "anchor": "Welcome"})
+    await daemon.tools.call("add_comment", {**target, "text": "Reply.", "reply_to": c["id"]})
+    await daemon.tools.call("resolve_comment", {**target, "comment_id": c["id"]})
+
+    state = await probe("test_state")
+    assert state["location"] == doc.as_uri() and state["modified"] is True  # edited, not saved
+    assert (doc.read_bytes(), doc.stat().st_mtime_ns) == before
+
+
+# --- v0.2 gate: inventory, EDITOR_BUSY and latency in a real Writer --------------------------
+
+
+def gate_caller(daemon):
+    from . import gate
+
+    async def call(name, args):
+        return gate.json_of(await daemon.tools.call(name, args))
+    return call
+
+
+async def test_v02_gate_inventory_in_writer(b1_lo, daemon):
+    from . import gate
+
+    async def select(paragraph, start, end):
+        await b1_lo("test_select", paragraph=paragraph, start=start, end=end)
+
+    # LibreOffice cannot track paragraph style changes (D41), so set_style runs untracked.
+    assert await gate.inventory(gate_caller(daemon), "lo1", select, style_track=False) == []
+
+
+async def test_v02_gate_busy_writer_gives_editor_busy_and_writes_nothing_later(libreoffice, daemon, monkeypatch):
+    """A blocked main thread (a modal dialog): every tool gives EDITOR_BUSY, and none of those
+    calls runs once LibreOffice is free again."""
+    from . import gate
+
+    monkeypatch.setenv("CB_LIVE_OFFICE_HELPER_TESTING", "1")
+    monkeypatch.setenv("CB_LIVE_OFFICE_HELPER_MAIN_TIMEOUT", "0.5")
+    await asyncio.to_thread(libreoffice.start, B1_FIXTURE)
+    assert await open_documents(daemon)
+    backend = backend_of(daemon)
+    key = daemon.registry.resolve("lo1").key
+    call = gate_caller(daemon)
+    before = await call("read", {"document": "lo1", "format": "json"})
+    undo = (await backend._call("test_state", {"doc": key}))["undo"]
+
+    block = asyncio.create_task(backend._request(await backend._ensure_connected(), "test_block",
+                                                 {"seconds": 20}, 30))
+    await asyncio.sleep(0.3)
+    # Requests on the connection queue behind the blocked one; each gives up after this.
+    backend.call_timeout = 1.0
+    problems = await gate.busy(call, "lo1")
+    assert problems == [], problems
+    # Writer lists live (Word answers from its cache); wait_for_comments retries only later polls.
+    assert (await office_error(call("list_documents", {}))).code is ErrorCode.EDITOR_BUSY
+    err = await office_error(call("wait_for_comments", {"document": "lo1", "timeout": 1}))
+    assert err.code is ErrorCode.EDITOR_BUSY
+    await block
+    backend.call_timeout = 5.0
+
+    assert await call("read", {"document": "lo1", "format": "json"}) == before
+    state = await backend._call("test_state", {"doc": key})
+    assert state["undo"] == undo and await backend._call("test_comments", {"doc": key}) == []
+
+
+def write_fodt(path, paragraphs):
+    from xml.sax.saxutils import escape
+
+    body = "\n".join(f'<text:h text:outline-level="1">{escape(t)}</text:h>' if style == "Heading 1"
+                     else f"<text:p>{escape(t)}</text:p>" for t, style in paragraphs)
+    path.write_text(f"""<?xml version="1.0" encoding="UTF-8"?>
+<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+  xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+  xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0"
+  office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text">
+ <office:settings><config:config-item-set config:name="ooo:configuration-settings">
+  <config:config-item config:name="RecordChanges" config:type="boolean">true</config:config-item>
+ </config:config-item-set></office:settings>
+ <office:body><office:text>
+<text:tracked-changes text:track-changes="true"/>
+{body}
+ </office:text></office:body>
+</office:document>
+""")
+
+
+async def test_v02_gate_latency_on_50_pages_in_writer(libreoffice, daemon, tmp_path, capsys):
+    """N5: typical read/edit round trip < 500 ms on a 50-page document. Prints the table."""
+    from . import gate
+
+    doc = tmp_path / "gate50.fodt"
+    write_fodt(doc, gate.big_document())
+    await asyncio.to_thread(libreoffice.start, doc)
+    assert await open_documents(daemon)
+    backend_of(daemon).call_timeout = 30.0
+    results = await gate.latency(gate_caller(daemon), "lo1")
+    pages = (await daemon.tools.call("read", {"document": "lo1", "format": "json"}))["total"]
+    with capsys.disabled():
+        print(f"\nWriter, {pages} paragraphs (50 pages):\n{gate.format_latency(results)}")
+    typical = ["read 20 paragraphs", "read section", "find", "replace_text", "add_comment", "insert_paragraphs"]
+    assert all(results[op]["median"] < gate.TARGET_MS for op in typical), gate.format_latency(results)

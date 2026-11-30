@@ -27,7 +27,7 @@ from . import __version__, protocol
 from .daemon import STREAM_LIMIT, session_name
 from .model import AgentSettings
 from .errors import InvalidRequest, OfficeError
-from .ipc import RuntimePaths, ensure_runtime_dir
+from .ipc import IS_WINDOWS, ForeignPeer, RuntimePaths, ensure_runtime_dir, open_connection
 
 log = logging.getLogger(__name__)
 
@@ -42,16 +42,21 @@ def spawn_daemon(paths: RuntimePaths) -> subprocess.Popen[bytes]:
     """Start a detached daemon. If another one wins the lock, this one just exits."""
     ensure_runtime_dir(paths)
     fd = os.open(paths.log, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    args = [sys.executable, "-m", "cb_live_office_mcp_server", "daemon", "run",
+            "--runtime-dir", str(paths.dir)]
     with os.fdopen(fd, "ab") as logfile:
-        proc = subprocess.Popen(
-            [sys.executable, "-m", "cb_live_office_mcp_server", "daemon", "run",
-             "--runtime-dir", str(paths.dir)],
-            stdin=subprocess.DEVNULL,
-            stdout=logfile,
-            stderr=logfile,
-            start_new_session=True,  # survives the shim and the agent's process group
-            close_fds=True,
-        )
+        common: dict[str, Any] = dict(stdin=subprocess.DEVNULL, stdout=logfile, stderr=logfile, close_fds=True)
+        if not IS_WINDOWS:
+            # Survives the shim and the agent's process group.
+            proc = subprocess.Popen(args, start_new_session=True, **common)
+        else:
+            # No console, own process group; leave the client's job object if
+            # it allows that, so closing the agent does not kill the daemon.
+            flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+            try:
+                proc = subprocess.Popen(args, creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB, **common)
+            except PermissionError:
+                proc = subprocess.Popen(args, creationflags=flags, **common)
     threading.Thread(target=proc.wait, daemon=True).start()  # reap, no zombie
     return proc
 
@@ -125,15 +130,17 @@ class DaemonClient:
 
     async def _try_open(self) -> tuple[asyncio.StreamReader, asyncio.StreamWriter] | None:
         try:
-            return await asyncio.open_unix_connection(str(self.paths.socket), limit=STREAM_LIMIT)
+            return await open_connection(self.paths.address, limit=STREAM_LIMIT)
         except (FileNotFoundError, ConnectionRefusedError):
             return None
+        except ForeignPeer as exc:
+            raise DaemonUnavailable(f"refusing the daemon address: {exc}") from exc
 
     async def _open(self) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
         if conn := await self._try_open():
             return conn
         if not self.spawn:
-            raise DaemonUnavailable(f"no daemon is listening on {self.paths.socket}")
+            raise DaemonUnavailable(f"no daemon is listening on {self.paths.address}")
         try:
             spawn_daemon(self.paths)
         except OSError as exc:

@@ -5,7 +5,7 @@ for a task pane, then drives the document through AppleScript the way a user
 would (type text, switch tracking, undo) and calls the tools in between.
 AppleScript is test scaffolding only (D14). Prints one line per check.
 
-Run (macOS, after `cb-live-office dev-word-setup`; stop any running daemon first):
+Run (macOS, after `cb-live-office setup`; stop any running daemon first):
     CB_LIVE_OFFICE_WRITER=0 uv run python tests/manual/word_a10_live.py
 then open a new blank Word document and the cb-live-office task pane. The
 script overwrites that document's text, so use a throw-away document.

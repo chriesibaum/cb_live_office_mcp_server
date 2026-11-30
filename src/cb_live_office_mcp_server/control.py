@@ -7,19 +7,19 @@ alive, and neither command ever starts a daemon.
 
 from __future__ import annotations
 
+import asyncio
+import concurrent.futures
 import contextlib
-import fcntl
 import itertools
 import json
 import os
 import signal
-import socket
 import time
 from typing import Any
 
 from . import protocol
 from .daemon import STREAM_LIMIT
-from .ipc import RuntimePaths
+from .ipc import ForeignPeer, RuntimePaths, open_connection, try_lock, unlock
 
 _ids = itertools.count(1)
 
@@ -30,23 +30,36 @@ class NotRunning(Exception):
 
 def request(paths: RuntimePaths, method: str, params: dict[str, Any] | None = None,
             *, timeout: float = 5.0) -> Any:
-    """Send one control request and return its result (or raise its error)."""
-    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    sock.settimeout(timeout)
+    """Send one control request and return its result (or raise its error).
+
+    Runs on a private event loop in a worker thread, so it works from plain
+    code and from inside a running loop alike, over the same `ipc` client
+    as the shim (Unix socket or Windows named pipe).
+    """
+    message = {"id": next(_ids), "method": method, "params": params or {}}
+    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+        line = pool.submit(asyncio.run, _exchange(paths, message, timeout)).result()
+    return protocol.result_of(json.loads(line))
+
+
+async def _exchange(paths: RuntimePaths, message: dict[str, Any], timeout: float) -> bytes:
     try:
-        try:
-            sock.connect(str(paths.socket))
-        except (FileNotFoundError, ConnectionRefusedError) as exc:
-            raise NotRunning(str(exc)) from exc
-        rid = next(_ids)
-        sock.sendall(protocol.encode({"id": rid, "method": method, "params": params or {}}))
-        with sock.makefile("rb") as stream:
-            line = stream.readline(STREAM_LIMIT)
-        if not line:
-            raise NotRunning("the daemon closed the connection")
-        return protocol.result_of(json.loads(line))
-    finally:
-        sock.close()
+        async with asyncio.timeout(timeout):
+            try:
+                reader, writer = await open_connection(paths.address, limit=STREAM_LIMIT)
+            except (FileNotFoundError, ConnectionRefusedError) as exc:
+                raise NotRunning(str(exc)) from exc
+            try:
+                writer.write(protocol.encode(message))
+                await writer.drain()
+                line = await reader.readline()
+            finally:
+                writer.close()
+    except ConnectionError as exc:
+        raise NotRunning(f"the daemon connection failed: {exc}") from exc
+    if not line:
+        raise NotRunning("the daemon closed the connection")
+    return line
 
 
 def lock_holder(paths: RuntimePaths) -> int | None:
@@ -56,14 +69,12 @@ def lock_holder(paths: RuntimePaths) -> int | None:
     except FileNotFoundError:
         return None
     with os.fdopen(fd) as handle:
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+        if not try_lock(handle):
             try:
                 return int(handle.read().strip() or 0) or -1
             except ValueError:
                 return -1  # held, pid unknown
-        fcntl.flock(handle, fcntl.LOCK_UN)
+        unlock(handle)
         return None
 
 
@@ -81,6 +92,8 @@ def stop(paths: RuntimePaths, *, timeout: float = 10.0) -> int | None:
     pid: int | None
     try:
         pid = request(paths, "stop", timeout=min(timeout, 5.0))["pid"]
+    except ForeignPeer:
+        raise
     except (NotRunning, TimeoutError, OSError):
         pid = lock_holder(paths)
         if pid is None:

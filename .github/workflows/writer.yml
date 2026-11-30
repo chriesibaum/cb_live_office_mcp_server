@@ -1,0 +1,30 @@
+# C5: the unit suite plus the Writer integration tests against a real, headless
+# LibreOffice with the extension in a throw-away profile (tests/lo_harness.py).
+# macOS only for now; Linux and Windows are postponed.
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      CB_LIVE_OFFICE_LO_TESTS: "1"  # a missing LibreOffice fails instead of skipping
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install LibreOffice
+        run: |
+          brew install --cask libreoffice
+          xattr -dr com.apple.quarantine /Applications/LibreOffice.app || true
+          /Applications/LibreOffice.app/Contents/MacOS/soffice --version
+      - run: uv sync
+      - run: uv run pytest -q
+      - name: soffice logs on failure
+        if: failure()
+        run: find /tmp -name soffice.log -maxdepth 3 -exec sh -c 'echo "== $1"; tail -50 "$1"' _ {} \; || true
