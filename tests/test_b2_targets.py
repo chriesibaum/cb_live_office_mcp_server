@@ -46,22 +46,24 @@ async def test_moved_paragraph_is_found_by_id(fake):
     assert await fake.resolve_target("d", t) == range(3, 4)
 
 
-async def test_enter_at_end_falls_back_to_index_not_the_new_paragraph(fake):
+async def test_enter_at_end_requires_reread(fake):
     t = target_of(fake, 1)
     fake.user_enter_at_end("d", 1)  # id moves to the new empty paragraph 2
     assert snapshot(fake)[2].id == t.id
-    assert await fake.resolve_target("d", t) == range(1, 2)
-    # An edit through the guard changes Target, not the new paragraph.
-    await fake.replace_range("d", t, "Edited")
-    assert fake.docs["d"].texts == ["Intro", "Edited", "", "Other", "Last"]
+    await conflict(fake.replace_range("d", t, "Edited"))
+    assert fake.docs["d"].texts == ["Intro", "Target", "", "Other", "Last"]
 
 
-async def test_missing_id_uses_index_plus_hash(fake):
-    t = ParagraphTarget(1, h("Target"), "no-such-id")
-    assert await fake.resolve_target("d", t) == range(1, 2)
-    fake.user_delete_paragraph("d", 0)  # id gone stale and index shifted: nothing matches
-    err = await conflict(fake.resolve_target("d", ParagraphTarget(1, h("Target"), "no-such-id")))
-    assert err.details == {"paragraph": 1, "expect_hash": h("Target"), "current_hash": h("Other")}
+async def test_stale_delete_leaves_identical_neighbor_untouched(fake):
+    fake.user_set_text("d", 2, "Target")
+    t = target_of(fake, 1)
+    survivor = target_of(fake, 2)
+    fake.user_delete_paragraph("d", 1)
+    before = snapshot(fake)
+    err = await conflict(fake.delete_range("d", t))
+    assert err.details["current_hash"] is None
+    assert snapshot(fake) == before and snapshot(fake)[1].id == survivor.id
+    assert await fake.resolve_target("d", ParagraphTarget(1, t.expect_hash)) == range(1, 2)
 
 
 async def test_id_resolving_to_changed_text_is_a_conflict(fake):

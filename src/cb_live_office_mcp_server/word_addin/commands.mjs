@@ -87,6 +87,18 @@ function strParam(params, key, allowEmpty) {
     }
     return value;
 }
+async function syncWrite(ctx, progress) {
+    if (progress)
+        progress.phase = "sent";
+    await ctx.sync();
+    if (progress)
+        progress.phase = "applied";
+}
+function checkDeadline(deadline) {
+    if (deadline !== undefined && Date.now() >= deadline) {
+        throw new CommandError("EDITOR_BUSY", "The Word edit expired before writing; nothing was changed.");
+    }
+}
 /** Visible text of every paragraph (D35). `paras` must have items/text,items/uniqueLocalId loaded.
  *
  * Read syncs only: one when the body has no tracked deletion, three otherwise.
@@ -366,7 +378,7 @@ async function paragraphLinks(ctx, para, text) {
  * replacement and its marker comment, in one final sync, so one undo removes
  * both (S1, D33). Every check that fails returns before anything is written.
  * After the write, one more read gives the paragraph's new visible text. */
-async function replaceText({ Word }, params) {
+async function replaceText({ Word, deadline, writeProgress }, params) {
     const needle = strParam(params, "text", false);
     const replacement = strParam(params, "new", true);
     const occurrence = params.occurrence == null ? null : intParam(params, "occurrence", null);
@@ -386,7 +398,8 @@ async function replaceText({ Word }, params) {
         if ("refusal" in found)
             return found.refusal;
         const relink = replacement ? await keptLink(ctx, paras.items[found.index], visible.text[found.index], found.start, found.end) : null;
-        return writeReplacement(ctx, found.range, found.index, needle, replacement, marker, relink);
+        checkDeadline(deadline);
+        return writeReplacement(ctx, found.range, found.index, needle, replacement, marker, relink, writeProgress);
     });
 }
 /** The link the new text of a replacement is given explicitly (L1), else null: the link of the
@@ -438,7 +451,7 @@ async function locateText(ctx, paras, visible, needle, occurrence, within) {
  * Every write, the replacement and its marker comment, goes into one sync, so
  * one undo removes both (S1, D33). After it, one more read gives the
  * paragraph's new visible text. */
-async function writeReplacement(ctx, target, index, oldText, replacement, marker, relink = null) {
+async function writeReplacement(ctx, target, index, oldText, replacement, marker, relink, progress) {
     const doc = ctx.document;
     // --- writes: nothing below syncs until the single final sync ---
     let comment = null;
@@ -458,7 +471,7 @@ async function writeReplacement(ctx, target, index, oldText, replacement, marker
     if (comment)
         comment.load("id");
     doc.load("changeTrackingMode");
-    await ctx.sync();
+    await syncWrite(ctx, progress);
     // --- reads only from here ---
     const after = doc.body.paragraphs;
     after.load(PARA_FIELDS);
@@ -487,7 +500,7 @@ commands.replace_text = replaceText;
  * new text selected itself. A selection that ends at the start of the next
  * paragraph, or takes the paragraph mark, is cut back to its paragraph's text,
  * so the mark is never replaced. */
-async function replaceSelection({ Word }, params) {
+async function replaceSelection({ Word, deadline, writeProgress }, params) {
     const replacement = strParam(params, "new", true);
     if (/[\n\r\v\f\u2028\u2029]/.test(replacement)) {
         throw new CommandError("BAD_REQUEST", "new must not contain line or paragraph breaks");
@@ -505,7 +518,8 @@ async function replaceSelection({ Word }, params) {
         const relink = replacement
             ? await keptLink(ctx, paras.items[found.index], found.visible.text[found.index], found.start, found.end)
             : null;
-        return writeReplacement(ctx, found.range, found.index, found.oldText, replacement, marker, relink);
+        checkDeadline(deadline);
+        return writeReplacement(ctx, found.range, found.index, found.oldText, replacement, marker, relink, writeProgress);
     });
 }
 /** The selection as it is now, within one body paragraph (B3), read syncs only: its paragraph,
@@ -581,7 +595,7 @@ commands.replace_selection = replaceSelection;
  * styles, lists, formatted text and the marker comment, in one final sync,
  * so one undo removes all of it (S1, D33). Nothing is written unless the
  * anchor resolves. */
-async function insertParagraphs({ Word }, params) {
+async function insertParagraphs({ Word, deadline, writeProgress }, params) {
     const where = params.where === "before" ? "Before" : params.where === "after" ? "After" : null;
     if (!where)
         throw new CommandError("BAD_REQUEST", "where must be 'before' or 'after'");
@@ -640,6 +654,7 @@ async function insertParagraphs({ Word }, params) {
         const levels = await outlineLevels(ctx, paras);
         const bodyStyle = !a.isListItem && !levels[index] ? a.style : null;
         // --- writes: nothing below syncs until the single final sync ---
+        checkDeadline(deadline);
         const created = writeBlocks(a, where, blocks, bodyStyle);
         let comment = null;
         if (marker != null) {
@@ -652,7 +667,7 @@ async function insertParagraphs({ Word }, params) {
         for (const p of created)
             p.load("uniqueLocalId");
         doc.load("changeTrackingMode");
-        await ctx.sync();
+        await syncWrite(ctx, writeProgress);
         // --- reads only from here ---
         const after = doc.body.paragraphs;
         after.load(PARA_FIELDS);
@@ -800,7 +815,7 @@ async function paragraphEdit(ctx, params) {
  * the start of the paragraph after the deletion. Live Word 16.115: deleting
  * through the last paragraph removes it; deleting every paragraph leaves one
  * empty paragraph (Word keeps the final mark). */
-async function deleteParagraphs({ Word }, params) {
+async function deleteParagraphs({ Word, deadline, writeProgress }, params) {
     const marker = params.marker == null ? null : strParam(params, "marker", false);
     return Word.run(async (ctx) => {
         const edit = await paragraphEdit(ctx, params);
@@ -811,6 +826,7 @@ async function deleteParagraphs({ Word }, params) {
         const a = paras.items[first];
         const b = paras.items[last];
         // --- writes: nothing below syncs until the single final sync ---
+        checkDeadline(deadline);
         let comment = null;
         if (marker != null) {
             if (tracked) {
@@ -830,7 +846,7 @@ async function deleteParagraphs({ Word }, params) {
         if (comment)
             comment.load("id");
         doc.load("changeTrackingMode");
-        await ctx.sync();
+        await syncWrite(ctx, writeProgress);
         return {
             status: "ok",
             old_text: visible.text.slice(first, last + 1),
@@ -854,7 +870,7 @@ const BUILT_IN_PARAGRAPH_STYLES = [
  * final sync. `style` is a paragraph style's localized name, else an English
  * built-in name (styleBuiltIn). Live Word 16.115: a paragraph style removes
  * list membership (D40). */
-async function setStyle({ Word }, params) {
+async function setStyle({ Word, deadline, writeProgress }, params) {
     const style = strParam(params, "style", false);
     const marker = params.marker == null ? null : strParam(params, "marker", false);
     return Word.run(async (ctx) => {
@@ -875,6 +891,7 @@ async function setStyle({ Word }, params) {
         for (let i = first; i <= last; i++)
             oldStyles.push(paras.items[i].style);
         // --- writes: nothing below syncs until the single final sync ---
+        checkDeadline(deadline);
         for (let i = first; i <= last; i++) {
             if (builtIn)
                 paras.items[i].styleBuiltIn = builtIn;
@@ -888,7 +905,7 @@ async function setStyle({ Word }, params) {
             comment.load("id");
         }
         doc.load("changeTrackingMode");
-        await ctx.sync();
+        await syncWrite(ctx, writeProgress);
         // --- reads only from here ---
         const after = doc.body.paragraphs;
         after.load(PARA_FIELDS);
@@ -918,7 +935,7 @@ commands.set_style = setStyle;
  * OOXML; model.plan_link's rules (planLink) refuse before anything is written.
  * Then the hyperlink write and the marker comment in one final sync, so one
  * undo removes both. With tracking on, only adding a link to plain text (see below). */
-async function setLink({ Word }, params) {
+async function setLink({ Word, deadline, writeProgress }, params) {
     let url;
     try {
         url = params.url == null ? null : checkLinkUrl(params.url);
@@ -977,6 +994,7 @@ async function setLink({ Word }, params) {
             return { status: "unsupported", reason: "Word cannot track changing or removing an existing link" };
         }
         // --- writes: nothing below syncs until the single final sync ---
+        checkDeadline(deadline);
         let written = range;
         if (tracking)
             written = range.insertOoxml(linkOoxml(runs, start, end, url), "Replace");
@@ -988,7 +1006,7 @@ async function setLink({ Word }, params) {
             comment.load("id");
         }
         doc.load("changeTrackingMode");
-        await ctx.sync();
+        await syncWrite(ctx, writeProgress);
         // --- reads only from here ---
         const after = doc.body.paragraphs;
         after.load(PARA_FIELDS);
@@ -1060,10 +1078,10 @@ commands.list_comments = listComments;
  * One Word.run: read syncs resolve the anchor (a text target as replace_text,
  * a paragraph target as check_target), then the comment is the only write, in
  * one final sync. Word assigns the author and date itself (F13). */
-async function addComment({ Word }, params) {
+async function addComment({ Word, deadline, writeProgress }, params) {
     const text = strParam(params, "text", false);
     if (params.reply_to != null)
-        return replyComment(Word, strParam(params, "reply_to", false), text);
+        return replyComment(Word, strParam(params, "reply_to", false), text, deadline, writeProgress);
     const target = (params.target && typeof params.target === "object" ? params.target : {});
     if (target.type !== "text" && target.type !== "paragraph") {
         throw new CommandError("BAD_REQUEST", "target must be a text or paragraph target");
@@ -1102,9 +1120,10 @@ async function addComment({ Word }, params) {
             range = paras.items[index].getRange(anchor ? "Content" : "Whole");
         }
         // --- the only write, in one final sync ---
+        checkDeadline(deadline);
         const comment = range.insertComment(text);
         comment.load("id,authorName,content,resolved,creationDate");
-        await ctx.sync();
+        await syncWrite(ctx, writeProgress);
         return { status: "ok", comment: describeComment(comment, anchor, index) };
     });
 }
@@ -1137,21 +1156,22 @@ async function findThread(ctx, id) {
  * Word nests replies under the top-level comment only (S3), so a reply to a
  * reply joins its root's thread. The reply is the only write, in one final
  * sync; Word assigns the author (F13). */
-async function replyComment(Word, id, text) {
+async function replyComment(Word, id, text, deadline, progress) {
     return Word.run(async (ctx) => {
         const thread = await findThread(ctx, id);
         if (!thread)
             return { status: "not_found", id };
         // --- the only write, in one final sync ---
+        checkDeadline(deadline);
         const reply = thread.root.reply(text);
         reply.load("id,authorName,content,creationDate");
-        await ctx.sync();
+        await syncWrite(ctx, progress);
         return { status: "ok", comment: { ...describeComment(reply, "", thread.paragraph), parent_id: thread.root.id } };
     });
 }
 /** Set a top-level comment's resolved state (answers per backend.resolve_comment_outcome).
  * One write in the final sync; a reply's id writes nothing. */
-async function resolveComment({ Word }, params) {
+async function resolveComment({ Word, deadline, writeProgress }, params) {
     const id = strParam(params, "comment_id", false);
     if (typeof params.resolved !== "boolean")
         throw new CommandError("BAD_REQUEST", "resolved must be true or false");
@@ -1163,9 +1183,10 @@ async function resolveComment({ Word }, params) {
         if (thread.isReply)
             return { status: "is_reply", root: thread.root.id };
         // --- the only write, in one final sync ---
+        checkDeadline(deadline);
         thread.root.resolved = resolved;
         thread.root.load("id,authorName,content,resolved,creationDate");
-        await ctx.sync();
+        await syncWrite(ctx, writeProgress);
         return { status: "ok", comment: describeComment(thread.root, thread.anchor, thread.paragraph) };
     });
 }
@@ -1209,13 +1230,18 @@ export async function dispatch(env, method, params) {
     const fn = Object.prototype.hasOwnProperty.call(commands, method) ? commands[method] : undefined;
     if (!fn)
         return { error: { code: "UNKNOWN_METHOD", message: `unknown method ${method}` } };
+    const writeProgress = { phase: "preflight" };
     try {
         const p = params && typeof params === "object" ? params : {};
-        return { result: await fn(env, p) };
+        return { result: await fn({ ...env, writeProgress }, p) };
     }
     catch (e) {
         const err = e;
-        const code = e instanceof CommandError ? e.code : "PANE_ERROR";
+        let code = e instanceof CommandError ? e.code : "PANE_ERROR";
+        if (writeProgress.phase === "sent")
+            code = "EDIT_OUTCOME_UNKNOWN";
+        if (writeProgress.phase === "applied")
+            code = "EDIT_APPLIED_RESULT_UNAVAILABLE";
         const debug = err && err.debugInfo ? ` ${JSON.stringify(err.debugInfo)}` : "";
         return { error: { code, message: `${(err && err.message) || String(e)}${debug}` } };
     }

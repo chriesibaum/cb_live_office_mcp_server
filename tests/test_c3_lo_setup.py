@@ -155,6 +155,16 @@ def test_current_extension_asks_nothing_and_writes_nothing(env):
     assert f"{__version__} (installed)" in env.out.getvalue()
 
 
+def test_refresh_reinstalls_same_version_only_after_libreoffice_quits(env):
+    lo = env.lo(running=True)
+    write_extension(lo.profile, __version__)
+    with pytest.raises(setup.SetupFailed, match="LibreOffice is running"):
+        env.run(lo, refresh=True)
+    assert not lo.installs and not lo.handed
+    lo.is_running = False
+    assert env.run(lo, refresh=True) and lo.installs == [env.config / lo_extension.OXT_NAME]
+
+
 @pytest.mark.parametrize("existing", [None, "0.0.0"])
 def test_declining_leaves_the_profile_untouched(env, existing):
     env.answer = False

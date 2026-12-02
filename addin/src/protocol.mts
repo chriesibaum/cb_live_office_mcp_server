@@ -11,12 +11,12 @@
  * daemon -> pane
  *   {type: "welcome"}
  *   {type: "rejected", reason: "unsupported" | "protocol", message}
- *   {type: "call", id, method, params}
+ *   {type: "call", id, method, params, deadline_ms?} (epoch ms, on every mutation)
  *
  * Must match `word.PROTOCOL_VERSION` and `word.REQUIRED_API` in the daemon.
  */
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 3;
 
 /* WordApi 1.6: Paragraph.uniqueLocalId and body.getTrackedChanges() (S1).
  * changeTrackingMode and comments need only 1.4. */

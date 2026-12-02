@@ -6,7 +6,7 @@ import { PROTOCOL_VERSION } from "../../src/cb_live_office_mcp_server/word_addin
 
 const tick = () => new Promise((r) => setImmediate(r));
 
-function harness({ fetchStatus = 204 } = {}) {
+function harness({ fetchStatus = 204, handle } = {}) {
   const h = {
     sockets: [],
     timers: [],
@@ -50,7 +50,7 @@ function harness({ fetchStatus = 204 } = {}) {
     reload: () => { h.reloads++; },
     setTimeout: (fn, ms) => { h.timers.push({ fn, ms }); },
     hello: async () => ({ info: { supported: true, version: "16.115" }, document: { title: "Doc", track_changes: true } }),
-    handle: async (method, params) => { h.handled.push([method, params]); return { result: { echo: method } }; },
+    handle: handle ?? (async (method, params) => { h.handled.push([method, params]); return { result: { echo: method } }; }),
     onState: (s, d) => h.states.push(d ? `${s}:${d}` : s),
   });
   h.last = () => h.sockets[h.sockets.length - 1];
@@ -98,6 +98,29 @@ test("events are sent only while connected", async () => {
   await h.last().receive({ type: "welcome" });
   h.conn.notify("activated");
   assert.deepEqual(h.last().sent.at(-1), { type: "event", event: "activated" });
+});
+
+test("reconnecting the same pane cannot bypass an outstanding edit", async () => {
+  let finish;
+  const h = await connectedHarness({ handle: async (method) => {
+    if (method === "insert_paragraphs") await new Promise((resolve) => { finish = resolve; });
+    return { result: method };
+  } });
+  const edit = { type: "call", id: 1, method: "insert_paragraphs", deadline_ms: Date.now() + 10000 };
+  await h.last().receive(edit);
+  h.last().drop();
+  await h.fireTimer();
+  const ws = h.last();
+  await ws.open();
+  await ws.receive({ type: "welcome" });
+  await ws.receive({ ...edit, id: 2, method: "add_comment" });
+  assert.equal(ws.sent.at(-1).error.code, "EDIT_PENDING");
+  await ws.receive({ type: "call", id: 3, method: "get_paragraphs" });
+  assert.equal(ws.sent.at(-1).result, "get_paragraphs");
+  finish();
+  await tick();
+  await ws.receive({ ...edit, id: 4, method: "add_comment" });
+  assert.equal(ws.sent.at(-1).result, "add_comment");
 });
 
 test("a rejected pane shows the reason and does not retry", async () => {

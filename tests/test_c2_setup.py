@@ -83,6 +83,7 @@ def test_fresh_install_trusts_and_sideloads(env):
     assert target.read_text() == manifest.render_manifest(URL)
     assert (env.config / manifest.MANIFEST_NAME).read_text() == target.read_text()
     out = env.out.getvalue()
+    assert "all local users are trusted" in out
     assert "(created)" in out and "16.115.2" in out and "trusted:     yes" in out
     assert "Start Word" in out and "Developer Add-ins" in out
 

@@ -58,6 +58,8 @@ import {
 import { jumpIndex, parseCursor, type CursorInfo, type CursorView } from "./cursor.mjs";
 
 export interface Env {
+  writeProgress?: WriteProgress;
+  deadline?: number;
   Word: typeof Word;
   Office: typeof Office;
   ui?: CursorView; // the task pane's agent cursor (B10); absent in tests of other commands
@@ -133,6 +135,22 @@ function strParam(params: Record<string, unknown>, key: string, allowEmpty: bool
 }
 
 type Params = Record<string, unknown>;
+
+interface WriteProgress {
+  phase: "preflight" | "sent" | "applied";
+}
+
+async function syncWrite(ctx: Word.RequestContext, progress?: WriteProgress): Promise<void> {
+  if (progress) progress.phase = "sent";
+  await ctx.sync();
+  if (progress) progress.phase = "applied";
+}
+
+function checkDeadline(deadline: number | undefined): void {
+  if (deadline !== undefined && Date.now() >= deadline) {
+    throw new CommandError("EDITOR_BUSY", "The Word edit expired before writing; nothing was changed.");
+  }
+}
 
 interface Visible {
   /** Paragraph.text, tracked deletions included. */
@@ -431,7 +449,7 @@ async function paragraphLinks(ctx: Word.RequestContext, para: Word.Paragraph, te
  * replacement and its marker comment, in one final sync, so one undo removes
  * both (S1, D33). Every check that fails returns before anything is written.
  * After the write, one more read gives the paragraph's new visible text. */
-async function replaceText({ Word }: Env, params: Params) {
+async function replaceText({ Word, deadline, writeProgress }: Env, params: Params) {
   const needle = strParam(params, "text", false);
   const replacement = strParam(params, "new", true);
   const occurrence = params.occurrence == null ? null : (intParam(params, "occurrence", null) as number);
@@ -449,7 +467,8 @@ async function replaceText({ Word }: Env, params: Params) {
     const found = await locateText(ctx, paras, visible, needle, occurrence, within);
     if ("refusal" in found) return found.refusal;
     const relink = replacement ? await keptLink(ctx, paras.items[found.index], visible.text[found.index], found.start, found.end) : null;
-    return writeReplacement(ctx, found.range, found.index, needle, replacement, marker, relink);
+    checkDeadline(deadline);
+    return writeReplacement(ctx, found.range, found.index, needle, replacement, marker, relink, writeProgress);
   });
 }
 
@@ -506,7 +525,7 @@ async function locateText(
  * paragraph's new visible text. */
 async function writeReplacement(
   ctx: Word.RequestContext, target: Word.Range, index: number, oldText: string, replacement: string, marker: string | null,
-  relink: string | null = null,
+  relink: string | null, progress?: WriteProgress,
 ) {
   const doc = ctx.document;
   // --- writes: nothing below syncs until the single final sync ---
@@ -522,7 +541,7 @@ async function writeReplacement(
   }
   if (comment) comment.load("id");
   doc.load("changeTrackingMode");
-  await ctx.sync();
+  await syncWrite(ctx, progress);
   // --- reads only from here ---
   const after = doc.body.paragraphs;
   after.load(PARA_FIELDS);
@@ -553,7 +572,7 @@ commands.replace_text = replaceText;
  * new text selected itself. A selection that ends at the start of the next
  * paragraph, or takes the paragraph mark, is cut back to its paragraph's text,
  * so the mark is never replaced. */
-async function replaceSelection({ Word }: Env, params: Params) {
+async function replaceSelection({ Word, deadline, writeProgress }: Env, params: Params) {
   const replacement = strParam(params, "new", true);
   if (/[\n\r\v\f\u2028\u2029]/.test(replacement)) {
     throw new CommandError("BAD_REQUEST", "new must not contain line or paragraph breaks");
@@ -570,7 +589,8 @@ async function replaceSelection({ Word }: Env, params: Params) {
     const relink = replacement
       ? await keptLink(ctx, paras.items[found.index], found.visible.text[found.index], found.start, found.end)
       : null;
-    return writeReplacement(ctx, found.range, found.index, found.oldText, replacement, marker, relink);
+    checkDeadline(deadline);
+    return writeReplacement(ctx, found.range, found.index, found.oldText, replacement, marker, relink, writeProgress);
   });
 }
 
@@ -646,7 +666,7 @@ commands.replace_selection = replaceSelection;
  * styles, lists, formatted text and the marker comment, in one final sync,
  * so one undo removes all of it (S1, D33). Nothing is written unless the
  * anchor resolves. */
-async function insertParagraphs({ Word }: Env, params: Params) {
+async function insertParagraphs({ Word, deadline, writeProgress }: Env, params: Params) {
   const where = params.where === "before" ? "Before" : params.where === "after" ? "After" : null;
   if (!where) throw new CommandError("BAD_REQUEST", "where must be 'before' or 'after'");
   let blocks: Block[];
@@ -698,6 +718,7 @@ async function insertParagraphs({ Word }: Env, params: Params) {
     const levels = await outlineLevels(ctx, paras);
     const bodyStyle = !a.isListItem && !levels[index] ? a.style : null;
     // --- writes: nothing below syncs until the single final sync ---
+    checkDeadline(deadline);
     const created = writeBlocks(a, where, blocks, bodyStyle);
     let comment: Word.Comment | null = null;
     if (marker != null) {
@@ -709,7 +730,7 @@ async function insertParagraphs({ Word }: Env, params: Params) {
     }
     for (const p of created) p.load("uniqueLocalId");
     doc.load("changeTrackingMode");
-    await ctx.sync();
+    await syncWrite(ctx, writeProgress);
     // --- reads only from here ---
     const after = doc.body.paragraphs;
     after.load(PARA_FIELDS);
@@ -846,7 +867,7 @@ async function paragraphEdit(ctx: Word.RequestContext, params: Params) {
  * the start of the paragraph after the deletion. Live Word 16.115: deleting
  * through the last paragraph removes it; deleting every paragraph leaves one
  * empty paragraph (Word keeps the final mark). */
-async function deleteParagraphs({ Word }: Env, params: Params) {
+async function deleteParagraphs({ Word, deadline, writeProgress }: Env, params: Params) {
   const marker = params.marker == null ? null : strParam(params, "marker", false);
   return Word.run(async (ctx) => {
     const edit = await paragraphEdit(ctx, params);
@@ -856,6 +877,7 @@ async function deleteParagraphs({ Word }: Env, params: Params) {
     const a = paras.items[first];
     const b = paras.items[last];
     // --- writes: nothing below syncs until the single final sync ---
+    checkDeadline(deadline);
     let comment: Word.Comment | null = null;
     if (marker != null) {
       if (tracked) {
@@ -871,7 +893,7 @@ async function deleteParagraphs({ Word }: Env, params: Params) {
     if (marker != null && !comment) comment = doc.body.getRange("Start").insertComment(marker); // the whole body went
     if (comment) comment.load("id");
     doc.load("changeTrackingMode");
-    await ctx.sync();
+    await syncWrite(ctx, writeProgress);
     return {
       status: "ok",
       old_text: visible.text.slice(first, last + 1),
@@ -898,7 +920,7 @@ const BUILT_IN_PARAGRAPH_STYLES = [
  * final sync. `style` is a paragraph style's localized name, else an English
  * built-in name (styleBuiltIn). Live Word 16.115: a paragraph style removes
  * list membership (D40). */
-async function setStyle({ Word }: Env, params: Params) {
+async function setStyle({ Word, deadline, writeProgress }: Env, params: Params) {
   const style = strParam(params, "style", false);
   const marker = params.marker == null ? null : strParam(params, "marker", false);
   return Word.run(async (ctx) => {
@@ -916,6 +938,7 @@ async function setStyle({ Word }: Env, params: Params) {
     const oldStyles: string[] = [];
     for (let i = first; i <= last; i++) oldStyles.push(paras.items[i].style);
     // --- writes: nothing below syncs until the single final sync ---
+    checkDeadline(deadline);
     for (let i = first; i <= last; i++) {
       if (builtIn) paras.items[i].styleBuiltIn = builtIn as Word.BuiltInStyleName;
       else paras.items[i].style = style;
@@ -927,7 +950,7 @@ async function setStyle({ Word }: Env, params: Params) {
       comment.load("id");
     }
     doc.load("changeTrackingMode");
-    await ctx.sync();
+    await syncWrite(ctx, writeProgress);
     // --- reads only from here ---
     const after = doc.body.paragraphs;
     after.load(PARA_FIELDS);
@@ -959,7 +982,7 @@ commands.set_style = setStyle;
  * OOXML; model.plan_link's rules (planLink) refuse before anything is written.
  * Then the hyperlink write and the marker comment in one final sync, so one
  * undo removes both. With tracking on, only adding a link to plain text (see below). */
-async function setLink({ Word }: Env, params: Params) {
+async function setLink({ Word, deadline, writeProgress }: Env, params: Params) {
   let url: string | null;
   try {
     url = params.url == null ? null : checkLinkUrl(params.url);
@@ -1012,6 +1035,7 @@ async function setLink({ Word }: Env, params: Params) {
       return { status: "unsupported", reason: "Word cannot track changing or removing an existing link" };
     }
     // --- writes: nothing below syncs until the single final sync ---
+    checkDeadline(deadline);
     let written = range;
     if (tracking) written = range.insertOoxml(linkOoxml(runs, start, end, url), "Replace");
     else range.hyperlink = url ?? "";
@@ -1021,7 +1045,7 @@ async function setLink({ Word }: Env, params: Params) {
       comment.load("id");
     }
     doc.load("changeTrackingMode");
-    await ctx.sync();
+    await syncWrite(ctx, writeProgress);
     // --- reads only from here ---
     const after = doc.body.paragraphs;
     after.load(PARA_FIELDS);
@@ -1101,9 +1125,9 @@ commands.list_comments = listComments;
  * One Word.run: read syncs resolve the anchor (a text target as replace_text,
  * a paragraph target as check_target), then the comment is the only write, in
  * one final sync. Word assigns the author and date itself (F13). */
-async function addComment({ Word }: Env, params: Params) {
+async function addComment({ Word, deadline, writeProgress }: Env, params: Params) {
   const text = strParam(params, "text", false);
-  if (params.reply_to != null) return replyComment(Word, strParam(params, "reply_to", false), text);
+  if (params.reply_to != null) return replyComment(Word, strParam(params, "reply_to", false), text, deadline, writeProgress);
   const target = (params.target && typeof params.target === "object" ? params.target : {}) as Params;
   if (target.type !== "text" && target.type !== "paragraph") {
     throw new CommandError("BAD_REQUEST", "target must be a text or paragraph target");
@@ -1139,9 +1163,10 @@ async function addComment({ Word }: Env, params: Params) {
       range = paras.items[index].getRange(anchor ? "Content" : "Whole");
     }
     // --- the only write, in one final sync ---
+    checkDeadline(deadline);
     const comment = range.insertComment(text);
     comment.load("id,authorName,content,resolved,creationDate");
-    await ctx.sync();
+    await syncWrite(ctx, writeProgress);
     return { status: "ok", comment: describeComment(comment, anchor, index) };
   });
 }
@@ -1176,21 +1201,22 @@ async function findThread(ctx: Word.RequestContext, id: string) {
  * Word nests replies under the top-level comment only (S3), so a reply to a
  * reply joins its root's thread. The reply is the only write, in one final
  * sync; Word assigns the author (F13). */
-async function replyComment(Word: Env["Word"], id: string, text: string) {
+async function replyComment(Word: Env["Word"], id: string, text: string, deadline?: number, progress?: WriteProgress) {
   return Word.run(async (ctx) => {
     const thread = await findThread(ctx, id);
     if (!thread) return { status: "not_found", id };
     // --- the only write, in one final sync ---
+    checkDeadline(deadline);
     const reply = thread.root.reply(text);
     reply.load("id,authorName,content,creationDate");
-    await ctx.sync();
+    await syncWrite(ctx, progress);
     return { status: "ok", comment: { ...describeComment(reply, "", thread.paragraph), parent_id: thread.root.id } };
   });
 }
 
 /** Set a top-level comment's resolved state (answers per backend.resolve_comment_outcome).
  * One write in the final sync; a reply's id writes nothing. */
-async function resolveComment({ Word }: Env, params: Params) {
+async function resolveComment({ Word, deadline, writeProgress }: Env, params: Params) {
   const id = strParam(params, "comment_id", false);
   if (typeof params.resolved !== "boolean") throw new CommandError("BAD_REQUEST", "resolved must be true or false");
   const resolved = params.resolved;
@@ -1199,9 +1225,10 @@ async function resolveComment({ Word }: Env, params: Params) {
     if (!thread) return { status: "not_found", id };
     if (thread.isReply) return { status: "is_reply", root: thread.root.id };
     // --- the only write, in one final sync ---
+    checkDeadline(deadline);
     thread.root.resolved = resolved;
     thread.root.load("id,authorName,content,resolved,creationDate");
-    await ctx.sync();
+    await syncWrite(ctx, writeProgress);
     return { status: "ok", comment: describeComment(thread.root, thread.anchor, thread.paragraph) };
   });
 }
@@ -1245,12 +1272,15 @@ export async function jumpTo({ Word }: Env, info: CursorInfo): Promise<{ selecte
 export async function dispatch(env: Env, method: string, params: unknown): Promise<Reply> {
   const fn = Object.prototype.hasOwnProperty.call(commands, method) ? commands[method] : undefined;
   if (!fn) return { error: { code: "UNKNOWN_METHOD", message: `unknown method ${method}` } };
+  const writeProgress: WriteProgress = { phase: "preflight" };
   try {
     const p = params && typeof params === "object" ? (params as Params) : {};
-    return { result: await fn(env, p) };
+    return { result: await fn({ ...env, writeProgress }, p) };
   } catch (e) {
     const err = e as { code?: unknown; message?: unknown; debugInfo?: unknown };
-    const code = e instanceof CommandError ? e.code : "PANE_ERROR";
+    let code = e instanceof CommandError ? e.code : "PANE_ERROR";
+    if (writeProgress.phase === "sent") code = "EDIT_OUTCOME_UNKNOWN";
+    if (writeProgress.phase === "applied") code = "EDIT_APPLIED_RESULT_UNAVAILABLE";
     const debug = err && err.debugInfo ? ` ${JSON.stringify(err.debugInfo)}` : "";
     return { error: { code, message: `${(err && err.message) || String(e)}${debug}` } };
   }

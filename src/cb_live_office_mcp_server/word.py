@@ -10,7 +10,8 @@ in the page it serves. A websocket without the current token is refused
 with HTTP 403, and so is one whose Origin is not the page's own, so other
 web pages cannot connect even if they guess the port. After a daemon
 restart the pane probes `GET /check?token=…`; 403 tells it to reload the
-page and pick up the new token (see addin/src/connection.mts).
+page and pick up the new token (see addin/src/connection.mts). The pane
+page does not authenticate the OS user: all local users must be trusted.
 
 Version check: the pane reports its supported WordApi sets in `hello`. Word
 without WordApi 1.6 (`REQUIRED_API`) is refused with a `rejected` message
@@ -30,6 +31,7 @@ import logging
 import secrets
 import ssl
 import struct
+import time
 import zlib
 from dataclasses import dataclass, field
 from http import HTTPStatus
@@ -92,7 +94,7 @@ from .registry import CONNECT_HINT
 
 log = logging.getLogger(__name__)
 
-PROTOCOL_VERSION = 1  # = PROTOCOL_VERSION in addin/src/protocol.mts
+PROTOCOL_VERSION = 3  # = PROTOCOL_VERSION in addin/src/protocol.mts
 REQUIRED_API = "WordApi 1.6"  # = REQUIRED_API there (S1: uniqueLocalId, getTrackedChanges)
 HOST = "127.0.0.1"
 DEFAULT_PORT = 47830  # not the S1 spike's 47821, so both can run
@@ -107,6 +109,10 @@ MAX_MESSAGE = 16 * 1024 * 1024
 # The registry's generic Word hint, so "no editor" messages do not repeat themselves.
 OPEN_PANE_HINT = CONNECT_HINT[Editor.WORD]
 BUSY_HINT = "Ask the user to close any open dialog in Word, then retry."
+EDIT_HINT = ("Do not repeat the edit. Wait for Word to finish, then re-read the document. "
+             "If Word never answers, reopen the task pane and re-read before editing.")
+EDIT_METHODS = frozenset({"replace_text", "replace_selection", "insert_paragraphs", "delete_paragraphs",
+                          "set_style", "set_link", "add_comment", "resolve_comment"})
 
 WORD_CAPABILITIES_BUILT: frozenset[Capability] = frozenset(
     {
@@ -168,6 +174,7 @@ class _Pane:
     track_changes: bool
     info: dict[str, Any]
     pending: dict[int, asyncio.Future[dict[str, Any]]] = field(default_factory=dict)
+    edit_id: int | None = None
 
     def document(self) -> EditorDocument:
         return EditorDocument(self.key, self.title, self.track_changes)
@@ -405,9 +412,9 @@ class WordBackend:
             pass
         finally:
             del self._panes[key]
-            for fut in pane.pending.values():
+            for rid, fut in pane.pending.items():
                 if not fut.done():
-                    fut.set_exception(self._pane_closed())
+                    fut.set_exception(self._edit_disconnected() if rid == pane.edit_id else self._pane_closed())
             if self._presence is not None:
                 self._presence.editor_disconnected(presence_key)
             if self._listener is not None:
@@ -427,6 +434,8 @@ class WordBackend:
             return
         match msg.get("type"):
             case "response":
+                if pane.edit_id == msg.get("id"):
+                    pane.edit_id = None
                 fut = pane.pending.pop(msg.get("id"), None)  # type: ignore[arg-type]
                 if fut is not None and not fut.done():
                     fut.set_result(msg)
@@ -458,21 +467,38 @@ class WordBackend:
             hint=OPEN_PANE_HINT,
         )
 
+    def _edit_disconnected(self) -> OfficeError:
+        return OfficeError(ErrorCode.EDIT_OUTCOME_UNKNOWN, "Word disconnected before confirming the edit",
+                           hint=EDIT_HINT)
+
     async def _call(self, key: str, method: str, params: dict[str, Any] | None = None,
                     timeout: float | None = None) -> Any:
         pane = self._panes.get(key)
         if pane is None:
             raise self._pane_closed()
         rid = next(self._ids)
+        edit = method in EDIT_METHODS
+        timeout = self.call_timeout if timeout is None else timeout
+        call = {"type": "call", "id": rid, "method": method, "params": params or {}}
+        if edit:
+            if pane.edit_id is not None:
+                raise OfficeError(ErrorCode.EDIT_PENDING, "Word has not answered the previous edit; "
+                                 "this edit was not sent", hint=EDIT_HINT)
+            call["deadline_ms"] = int((time.time() + timeout) * 1000)
+            pane.edit_id = rid  # Only the pane's response releases it, not timeout/cancellation.
         fut: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
         pane.pending[rid] = fut
-        timeout = self.call_timeout if timeout is None else timeout
         try:
-            await pane.conn.send(json.dumps({"type": "call", "id": rid, "method": method, "params": params or {}}))
+            await pane.conn.send(json.dumps(call))
             msg = await asyncio.wait_for(fut, timeout)
         except ConnectionClosed:
+            if edit:
+                raise self._edit_disconnected() from None
             raise self._pane_closed() from None
         except TimeoutError:
+            if edit:
+                raise OfficeError(ErrorCode.EDIT_OUTCOME_UNKNOWN, f"Word did not confirm {method}",
+                                 hint=EDIT_HINT) from None
             raise OfficeError(
                 ErrorCode.EDITOR_BUSY, f"Word did not answer {method} within {timeout:g}s", hint=BUSY_HINT
             ) from None
@@ -482,6 +508,13 @@ class WordBackend:
         if error:
             code = error.get("code") if isinstance(error, dict) else None
             message = error.get("message", "") if isinstance(error, dict) else str(error)
+            if code == ErrorCode.EDIT_APPLIED_RESULT_UNAVAILABLE:
+                raise OfficeError(ErrorCode.EDIT_APPLIED_RESULT_UNAVAILABLE,
+                                 f"Word applied {method}, but its result is unavailable: {message}",
+                                 hint="Do not repeat the edit. Re-read the affected text or comments.")
+            if code == ErrorCode.EDIT_OUTCOME_UNKNOWN:
+                raise OfficeError(ErrorCode.EDIT_OUTCOME_UNKNOWN, f"Word could not confirm {method}: {message}",
+                                 hint="Word may have applied part of the edit. Re-read before deciding what to do.")
             if code in ErrorCode.__members__:
                 raise OfficeError(ErrorCode(code), message)
             if code == "BAD_REQUEST":

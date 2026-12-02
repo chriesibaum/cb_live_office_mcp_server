@@ -19,6 +19,7 @@ export class PaneConnection {
     failures = 0;
     stopped = false;
     welcomed = false;
+    editing = false; // Survives a websocket reconnect within the same pane.
     constructor(deps) {
         this.deps = deps;
     }
@@ -102,7 +103,23 @@ export class PaneConnection {
                     this.deps.onSessions?.(msg.seq, msg.sessions);
                 return;
             case "call": {
-                const reply = await this.deps.handle(String(msg.method), msg.params);
+                const edit = msg.deadline_ms !== undefined;
+                if (edit && this.editing) {
+                    ws.send(JSON.stringify({ type: "response", id: msg.id, error: {
+                            code: "EDIT_PENDING", message: "A previous Word edit is still running. Wait and re-read before editing.",
+                        } }));
+                    return;
+                }
+                if (edit)
+                    this.editing = true;
+                let reply;
+                try {
+                    reply = await this.deps.handle(String(msg.method), msg.params, msg.deadline_ms);
+                }
+                finally {
+                    if (edit)
+                        this.editing = false;
+                }
                 if (ws.readyState === OPEN)
                     ws.send(JSON.stringify({ type: "response", id: msg.id, ...reply }));
                 return;

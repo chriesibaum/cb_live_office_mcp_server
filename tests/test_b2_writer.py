@@ -58,28 +58,29 @@ async def test_moved_paragraph_is_found_by_id(doc, tools, backend):
     assert (await read(tools))[3].id == t[1].id
 
 
-async def test_enter_at_end_falls_back_to_index(doc, tools, backend):
+async def test_enter_at_end_requires_reread(doc, tools, backend):
     t = await read(tools)
     old = doc.body[1]
     old.portions = []  # the old node keeps the (empty) rest after the cursor
     doc.body.insert(1, para("Target"))  # a new node holds the text before the break
     now = await read(tools)
     assert now[2].id == t[1].id and now[2].text == ""
-    assert await backend.resolve_target("1", ParagraphTarget(1, t[1].hash, t[1].id)) == range(1, 2)
+    with pytest.raises(OfficeError) as info:
+        await backend.resolve_target("1", ParagraphTarget(1, t[1].hash, t[1].id))
+    assert info.value.code is ErrorCode.CONFLICT_CHANGED and info.value.details["current_hash"] == h("")
 
 
-async def test_missing_id_uses_checked_fallback(doc, tools, backend):
+async def test_missing_id_does_not_match_recreated_paragraph(doc, tools, backend):
     t = await read(tools)
     del doc.body[1]  # the target's node is gone; its id is released
     await read(tools)
     doc.body.insert(1, para("Target"))  # undo of the deletion: a new node, new id
     now = await read(tools)
     assert now[1].id != t[1].id
-    assert await backend.resolve_target("1", ParagraphTarget(1, t[1].hash, t[1].id)) == range(1, 2)
     with pytest.raises(OfficeError) as info:
-        await backend.resolve_target("1", ParagraphTarget(2, t[1].hash, t[1].id))
+        await backend.resolve_target("1", ParagraphTarget(1, t[1].hash, t[1].id))
     assert info.value.code is ErrorCode.CONFLICT_CHANGED
-    assert info.value.details["current_hash"] == h("Other")
+    assert info.value.details["current_hash"] is None
 
 
 async def test_hash_is_over_visible_text(doc, tools, backend):
@@ -109,7 +110,7 @@ def test_check_rows_matches_addressing(helper_mod):
     rows = [("a", "h0"), ("b", "h1")]
     para_t = lambda i, x, pid=None: {"type": "paragraph", "paragraph": i, "expect_hash": x, "id": pid}  # noqa: E731
     assert helper_mod.check_rows(rows, para_t(0, "h1", "b")) == {"status": "ok", "start": 1, "end": 1}
-    assert helper_mod.check_rows(rows, para_t(1, "h1", "a")) == {"status": "ok", "start": 1, "end": 1}
+    assert helper_mod.check_rows(rows, para_t(1, "h1", "a")) == {"status": "changed", "current_hash": "h0"}
     assert helper_mod.check_rows(rows, para_t(5, "h1")) == {"status": "changed", "current_hash": None}
     rng = {"type": "paragraph_range", "start": 0, "end": 2, "expect_hashes": {"0": "h0", "1": "h1", "2": "h2"}}
     assert helper_mod.check_rows(rows, rng) == {"status": "changed", "changed": [2]}

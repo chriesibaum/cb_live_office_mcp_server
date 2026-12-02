@@ -83,6 +83,7 @@ class FakePane:
         self.info, self.protocol = info, protocol
         self.token = token
         self.hang = False  # never answer calls (a modal dialog in Word)
+        self.unanswered = []
         self.fail: dict[str, dict] = {}  # method -> error payload
         self.calls: list[str] = []
         self.params: list[dict] = []
@@ -131,6 +132,7 @@ class FakePane:
                 self.calls.append(msg["method"])
                 self.params.append(msg["params"])
                 if self.hang:
+                    self.unanswered.append(msg)
                     continue
                 reply = self._answer(msg["method"], msg["params"])
                 await self.ws.send(json.dumps({"type": "response", "id": msg["id"], **reply}))
@@ -420,6 +422,29 @@ async def test_word_not_answering_is_editor_busy(pane_factory, backend):
     assert err.code is ErrorCode.EDITOR_BUSY and "dialog" in err.hint
 
 
+async def test_word_edit_timeout_holds_only_this_document_until_late_reply(pane_factory, backend):
+    pane = await connected(pane_factory())
+    other = await connected(pane_factory(key="other"))
+    pane.hang = True
+    edit = "insert_paragraphs"
+    err = await office_error(backend._call(pane.key, edit, timeout=0.1))
+    assert err.code is ErrorCode.EDIT_OUTCOME_UNKNOWN
+    late, = pane.unanswered
+    assert late["deadline_ms"] > 0
+
+    pane.hang = False
+    assert await backend.get_track_changes(pane.key)
+    assert (await office_error(backend._call(pane.key, "add_comment"))).code is ErrorCode.EDIT_PENDING
+    assert "add_comment" not in pane.calls
+    other.answers[edit] = {"status": "ok"}
+    assert await backend._call(other.key, edit) == {"status": "ok"}
+
+    await pane.ws.send(json.dumps({"type": "response", "id": late["id"], "result": {"status": "ok"}}))
+    assert await backend.get_track_changes(pane.key)  # round trip after the late response
+    pane.answers[edit] = {"status": "ok"}
+    assert await backend._call(pane.key, edit) == {"status": "ok"}
+
+
 async def test_hung_pane_keeps_cached_state_in_list_documents(pane_factory, tools):
     pane = await connected(pane_factory(title="Cached"))
     pane.hang = True
@@ -437,6 +462,15 @@ async def test_pane_errors_map_to_structured_errors(pane_factory, backend):
     pane.fail["get_track_changes"] = {"code": "PANE_ERROR", "message": "GeneralException"}
     with pytest.raises(WordPaneError, match="GeneralException"):
         await backend.get_track_changes("pane-1")
+
+
+@pytest.mark.parametrize("code", [ErrorCode.EDIT_OUTCOME_UNKNOWN, ErrorCode.EDIT_APPLIED_RESULT_UNAVAILABLE])
+async def test_word_edit_sync_errors_reach_tool_caller(pane_factory, tools, code):
+    pane = await connected(pane_factory())
+    pane.fail["replace_text"] = {"code": code.value, "message": "Office.js diagnostic"}
+    err = await office_error(tools.call("replace_text", {"old": "Body", "new": "Updated"}))
+    assert err.code is code
+    assert "Office.js diagnostic" in err.message and "re-read" in err.hint.lower()
 
 
 async def test_features_not_built_yet_are_unsupported(pane_factory, backend):

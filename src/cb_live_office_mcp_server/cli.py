@@ -62,7 +62,10 @@ def build_parser() -> argparse.ArgumentParser:
     overview.add_argument("--runtime-dir", type=Path, help=argparse.SUPPRESS)
     setup = sub.add_parser("setup", help="install the certificate, Word add-in and LibreOffice extension")
     setup.add_argument("-y", "--yes", action="store_true", help="answer yes to every question")
-    setup.add_argument("--uninstall", action="store_true",
+    modes = setup.add_mutually_exclusive_group()
+    modes.add_argument("--refresh-writer", action="store_true",
+                       help="reinstall even a same-version Writer helper (quit LibreOffice first)")
+    modes.add_argument("--uninstall", action="store_true",
                        help="remove what setup installed (login item, extension, add-in, certificate, config)")
     dev_lo = sub.add_parser(
         "dev-writer-setup", help="interim: build the LibreOffice extension and hand it to LibreOffice to install"
@@ -85,7 +88,7 @@ def main(argv: list[str] | None = None) -> int:
     if name == "daemon stop":
         return _daemon_stop(args.runtime_dir)
     if name == "setup":
-        return _setup(args.yes, args.uninstall)
+        return _setup(args.yes, args.uninstall, args.refresh_writer)
     if name == "dev-writer-setup":
         return _dev_writer_setup(args.build_only)
     print(f"cb-live-office {name}: not implemented yet (backlog {_PENDING[name]})", file=sys.stderr)
@@ -192,7 +195,7 @@ def _daemon_stop(runtime_dir: Path | None) -> int:
     return 0
 
 
-def _setup(yes: bool, uninstall: bool = False) -> int:
+def _setup(yes: bool, uninstall: bool = False, refresh_writer: bool = False) -> int:
     """Word (C2), LibreOffice (C3) and the daemon's launchd agent (C4), macOS so far.
 
     Every part runs even if an earlier one fails; `uninstall` undoes them
@@ -221,7 +224,7 @@ def _setup(yes: bool, uninstall: bool = False) -> int:
             setup.setup_daemon_macos(ask=ask)
 
     for part in (lambda: setup.setup_word_macos(base_url=setup.base_url(), system=word, ask=ask),
-                 lambda: setup.setup_libreoffice_macos(ask=ask),
+                 lambda: setup.setup_libreoffice_macos(ask=ask, refresh=refresh_writer),
                  daemon):
         try:
             part()

@@ -61,12 +61,13 @@ test("paragraphHash = model.paragraph_hash (SHA-1 over UTF-8, 8 hex digits)", as
   assert.equal(await h("Grüße 🎉 – ok"), "9a29059d");
 });
 
-test("checkRows: id locates, hash decides, index + hash is the fallback", () => {
+test("checkRows: use id or index, always verify hash", () => {
   const rows = [{ id: "A", hash: "h0" }, { id: "B", hash: "h1" }, { id: "C", hash: "h2" }];
   const para = (paragraph, expect_hash, id) => ({ type: "paragraph", paragraph, expect_hash, ...(id ? { id } : {}) });
   assert.deepEqual(checkRows(rows, para(0, "h2", "C")), { status: "ok", start: 2, end: 2 }, "moved: id wins");
-  assert.deepEqual(checkRows(rows, para(1, "h1", "A")), { status: "ok", start: 1, end: 1 }, "id hash differs: index");
-  assert.deepEqual(checkRows(rows, para(1, "h1", "gone")), { status: "ok", start: 1, end: 1 }, "missing id: index");
+  assert.deepEqual(checkRows(rows, para(1, "h1", "A")), { status: "changed", current_hash: "h0" });
+  assert.deepEqual(checkRows(rows, para(1, "h1", "gone")), { status: "changed", current_hash: null });
+  assert.deepEqual(checkRows(rows, para(1, "h1")), { status: "ok", start: 1, end: 1 });
   assert.deepEqual(checkRows(rows, para(1, "zz", "B")), { status: "changed", current_hash: "h1" });
   assert.deepEqual(checkRows(rows, para(7, "h1")), { status: "changed", current_hash: null });
   const range = (start, end, expect_hashes) => ({ type: "paragraph_range", start, end, expect_hashes });
@@ -86,11 +87,11 @@ test("check_target: a moved paragraph is found by its id", async () => {
   assert.deepEqual(Word.state.writes, []);
 });
 
-test("check_target: Enter at the end of the target falls back to index + hash, not the new paragraph", async () => {
+test("check_target: Enter at the end requires a fresh target", async () => {
   // Read: [Intro (A), Target (B)]. Enter at the end of Target: its id B now names the new empty paragraph.
   const Word = fakeWord([{ text: "Intro", id: "A" }, { text: "Target", id: "X" }, { text: "", id: "B" }]);
   const r = await commands.check_target(env(Word), { target: { type: "paragraph", paragraph: 1, expect_hash: await h("Target"), id: "B" } });
-  assert.deepEqual(r, { status: "ok", start: 1, end: 1 });
+  assert.deepEqual(r, { status: "changed", current_hash: await h("") });
 });
 
 test("check_target: the hash is over the visible text, tracked deletions left out", async () => {

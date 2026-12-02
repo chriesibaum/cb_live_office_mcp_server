@@ -115,10 +115,10 @@ async def main():
     now = await paras()
     check("Word gives Target's id to the new paragraph (S3)", now[2].id == target.id and now[2].text == "",
           [(p.text, p.id) for p in now[:4]])
-    check("Enter at the end falls back to index + hash", await resolve(target) == range(1, 2))
+    check("Enter at the end requires a fresh target", await resolve(target) is ErrorCode.CONFLICT_CHANGED)
 
-    # Missing id: a made-up id still uses the checked fallback.
-    check("missing id uses index + hash", await resolve(ParagraphTarget(1, target.expect_hash, "nope")) == range(1, 2))
+    check("unknown id conflicts despite matching index", await resolve(ParagraphTarget(1, target.expect_hash, "nope"))
+          is ErrorCode.CONFLICT_CHANGED)
     check("stale index without id is CONFLICT_CHANGED",
           await resolve(ParagraphTarget(2, target.expect_hash)) is ErrorCode.CONFLICT_CHANGED)
 

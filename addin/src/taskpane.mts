@@ -93,8 +93,8 @@ function start(): void {
     reload: () => location.reload(),
     setTimeout: (fn, ms) => setTimeout(fn, ms),
     hello: async () => ({ info, document: await documentState(env) }),
-    handle: async (method, params) => {
-      const reply = await dispatch(env, method, params);
+    handle: async (method, params, deadline) => {
+      const reply = await dispatch({ ...env, deadline }, method, params);
       if ("error" in reply) log(`✗ ${method}: ${reply.error.code} ${reply.error.message}`);
       return reply;
     },

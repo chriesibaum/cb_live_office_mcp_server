@@ -80,7 +80,8 @@ def test_capability_matrix():
 def test_error_codes_are_the_spec_set():
     assert {c.value for c in ErrorCode} == {
         "NO_EDITOR_CONNECTED", "TRACKING_OFF", "DOCUMENT_NOT_FOUND", "CONFLICT_NOT_FOUND",
-        "CONFLICT_CHANGED", "AMBIGUOUS", "UNSUPPORTED", "EDITOR_BUSY",
+        "CONFLICT_CHANGED", "AMBIGUOUS", "UNSUPPORTED", "EDITOR_BUSY", "EDIT_OUTCOME_UNKNOWN", "EDIT_PENDING",
+        "EDIT_APPLIED_RESULT_UNAVAILABLE",
     }
 
 

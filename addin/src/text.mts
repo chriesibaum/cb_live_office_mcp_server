@@ -123,8 +123,8 @@ export function outlineLevel(value: unknown): number {
 }
 
 /* Paragraph and range targets (B2, D36). The same rules as the daemon's
- * `addressing.locate_paragraph` / `changed_in_range`: a uniqueLocalId only
- * locates a paragraph, its visible-text hash decides, then index + hash; a
+ * `addressing.check_paragraph` / `changed_in_range`: use the supplied id or,
+ * only without an id, the index. The visible-text hash must still match. A
  * range needs every hash. Answers per `backend.target_outcome`. */
 
 /** = model.paragraph_hash: first 8 hex digits of SHA-1 over the UTF-8 visible text. */
@@ -153,12 +153,10 @@ export function checkRows(rows: readonly Row[], target: unknown): TargetCheck {
   if (t.type === "paragraph") {
     const { paragraph: index, expect_hash: expect, id } = t;
     if (!isIndex(index) || typeof expect !== "string") throw new BadTarget("bad paragraph target");
-    if (typeof id === "string") {
-      const i = rows.findIndex((r) => r.id === id && r.hash === expect);
-      if (i >= 0) return { status: "ok", start: i, end: i };
-    }
-    if (index < rows.length && rows[index].hash === expect) return { status: "ok", start: index, end: index };
-    return { status: "changed", current_hash: index < rows.length ? rows[index].hash : null };
+    if (id != null && typeof id !== "string") throw new BadTarget("bad paragraph target id");
+    const i = id == null ? index : rows.findIndex((r) => r.id === id);
+    if (rows[i]?.hash === expect) return { status: "ok", start: i, end: i };
+    return { status: "changed", current_hash: rows[i]?.hash ?? null };
   }
   if (t.type === "paragraph_range") {
     const { start, end, expect_hashes: hashes } = t;

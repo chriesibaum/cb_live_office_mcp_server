@@ -404,7 +404,7 @@ def replace_params(target: TextTarget, new: Content, track: bool, marker: EditMa
 #
 # The Word pane and the Writer helper check a paragraph or range target on
 # their own snapshot (`id`, visible-text hash per paragraph), with the rules
-# of `addressing.locate_paragraph`/`changed_in_range`, and answer:
+# of `addressing.check_paragraph`/`changed_in_range`, and answer:
 #   {"status": "ok", "start": i, "end": j}          j inclusive
 #   {"status": "changed", "current_hash": h|null}   paragraph target
 #   {"status": "changed", "changed": [i, ...]}      range target

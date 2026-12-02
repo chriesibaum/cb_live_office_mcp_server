@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from .errors import ErrorCode, OfficeError
 from .model import Para, ParagraphRangeTarget, ParagraphTarget, TextTarget
 
-_REREAD = "Re-read the paragraph and retry with its current hash."
+_REREAD = "Re-read the document and identify the intended paragraph before retrying."
 
 
 def check_tracking(document: str, track: bool, tracking_on: bool) -> None:
@@ -30,23 +30,6 @@ def check_tracking(document: str, track: bool, tracking_on: bool) -> None:
         )
 
 
-def locate_paragraph(paras: Sequence[Para], target: ParagraphTarget) -> int | None:
-    """The index `target` still refers to, or None (D36).
-
-    A stable id is only a locator: it wins only if that paragraph still has
-    the expected hash. Otherwise index + hash decides. After Enter at the end
-    of the target, its id names the new paragraph, whose hash differs, so the
-    index finds the original.
-    """
-    if target.id is not None:
-        for p in paras:
-            if p.id == target.id and p.hash == target.expect_hash:
-                return p.index
-    if 0 <= target.paragraph < len(paras) and paras[target.paragraph].hash == target.expect_hash:
-        return target.paragraph
-    return None
-
-
 def paragraph_changed(target: ParagraphTarget, current_hash: str | None) -> OfficeError:
     return OfficeError(
         ErrorCode.CONFLICT_CHANGED,
@@ -62,11 +45,13 @@ def paragraph_changed(target: ParagraphTarget, current_hash: str | None) -> Offi
 
 def check_paragraph(paras: Sequence[Para], target: ParagraphTarget) -> int:
     """Return the index of the paragraph `target` still refers to, else CONFLICT_CHANGED."""
-    index = locate_paragraph(paras, target)
-    if index is not None:
-        return index
-    current = paras[target.paragraph].hash if 0 <= target.paragraph < len(paras) else None
-    raise paragraph_changed(target, current)
+    if target.id is not None:
+        p = next((p for p in paras if p.id == target.id), None)
+    else:
+        p = paras[target.paragraph] if 0 <= target.paragraph < len(paras) else None
+    if p is not None and p.hash == target.expect_hash:
+        return p.index
+    raise paragraph_changed(target, p.hash if p is not None else None)
 
 
 def changed_in_range(paras: Sequence[Para], target: ParagraphRangeTarget) -> list[int]:

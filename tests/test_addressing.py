@@ -15,13 +15,12 @@ def test_id_wins_when_hash_matches():
     assert check_paragraph(PARAS, ParagraphTarget(0, PARAS[2].hash, id="p2")) == 2
 
 
-def test_id_with_wrong_hash_falls_back_to_index():
-    target = ParagraphTarget(1, PARAS[1].hash, id="p2")
-    assert check_paragraph(PARAS, target) == 1
-
-
-def test_unknown_id_falls_back_to_index():
-    assert check_paragraph(PARAS, ParagraphTarget(1, PARAS[1].hash, id="gone")) == 1
+@pytest.mark.parametrize(("pid", "current"), [("p2", PARAS[2].hash), ("gone", None)])
+def test_stale_id_refuses_even_if_index_matches(pid, current):
+    with pytest.raises(OfficeError) as raised:
+        check_paragraph(PARAS, ParagraphTarget(1, PARAS[1].hash, id=pid))
+    assert raised.value.code is ErrorCode.CONFLICT_CHANGED
+    assert raised.value.details["current_hash"] == current
 
 
 @pytest.mark.parametrize("index", [1, 99])

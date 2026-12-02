@@ -1,6 +1,6 @@
 """B2 through the Word bridge: the daemon sends the target, the pane checks it in Word.
 
-The pane's own half (uniqueLocalId, visible-text hash, fallback) is tested in
+The pane's own half (binding uniqueLocalId, visible-text hash) is tested in
 addin/test/targets.test.mjs; here a fake pane over real TLS/WSS answers.
 """
 

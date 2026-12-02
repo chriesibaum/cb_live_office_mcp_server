@@ -140,7 +140,7 @@ async def test_helper_version_mismatch_gives_setup_hint(libreoffice, daemon, mon
     monkeypatch.setattr(writer, "HELPER_VERSION", "9.9.9")
     err = await office_error(daemon.tools.call("read", {"document": "lo1"}))
     assert err.code is ErrorCode.NO_EDITOR_CONNECTED
-    assert "0.0.1" in err.hint and "9.9.9" in err.hint
+    assert writer.HELPER_VERSION in err.hint and "9.9.9" in err.hint
     assert "cb-live-office setup" in err.hint
     assert not backend_of(daemon).connected
 
@@ -442,18 +442,23 @@ async def test_b2_ids_locate_but_the_hash_decides(b1_lo, daemon):
     assert now[4].text == "Run the installer." and now[4].id == run.id
     assert await resolve(run) == range(4, 5)
 
-    # Enter at its end: LibreOffice gives its id to the new empty paragraph, the index finds the target.
+    # Enter at its end: LibreOffice gives its id to the new empty paragraph.
     run = target(now[4])
     await b1_lo("test_user", op="enter_at_end", paragraph=4)
     now = await paras()
     assert (now[5].text, now[5].id) == ("", run.id)
-    assert await resolve(run) == range(4, 5)
+    with pytest.raises(OfficeError) as info:
+        await resolve(run)
+    assert info.value.code is ErrorCode.CONFLICT_CHANGED
 
-    # The paragraph holding the id is deleted: the id is gone, index + hash still finds the target.
+    # Removing that empty paragraph must not make the stale target valid again.
     await b1_lo("test_user", op="delete", paragraph=5, track=False)
     now = await paras()
     assert run.id not in {p.id for p in now}
-    assert await resolve(run) == range(4, 5)
+    with pytest.raises(OfficeError) as info:
+        await resolve(run)
+    assert info.value.code is ErrorCode.CONFLICT_CHANGED
+    assert await resolve(target(now[4])) == range(4, 5)
 
     # The hash is over visible text: paragraph 5 holds a tracked deletion ("lazy ").
     assert now[5].text == "The quick fox runs the installer."

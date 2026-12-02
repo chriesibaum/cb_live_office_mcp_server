@@ -15,13 +15,34 @@ Perpetual Office (2019/2021/2024), Word on the web and LibreOffice Online are no
 
 ## Install
 
+**Word requires a machine where all local users are trusted.** The bridge listens only on loopback, but the pane page that supplies its token is not restricted to your OS account. The token and browser origin check do not isolate local users from one another.
+
+On a shared machine with untrusted accounts, do not run the Word bridge, even if you only open Writer documents. For Writer-only use, set `CB_LIVE_OFFICE_WORD=0` in the environment of the process that starts the daemon, then restart the daemon. Setting it only in a shim or terminal does not change an already running daemon or a separately launched login item.
+
 1. `pipx install cb_live_office_mcp_server` (or `uv tool install cb_live_office_mcp_server`).
 2. `cb-live-office setup`. It asks before each change: it trusts the localhost certificate in the login keychain, sideloads the Word add-in, installs the LibreOffice extension and adds a login item that keeps the daemon running.
-3. Register with the agent: `claude mcp add -s user cb-live-office -- cb-live-office serve`.
+3. Register the server with your agent **on the same Mac as Word or LibreOffice**. Use **stdio**: the agent launches `cb-live-office serve`, not the Word pane's HTTPS URL.
+   - **GitHub Copilot in VS Code:** Open a local window, select **Copilot** as the session target, and run **MCP: Add Server** from the Command Palette (`⇧⌘P`). Choose **Command (stdio)**, enter `cb-live-office serve`, and name it `cb-live-office`. Select **Global → Copilot Global** for personal use. If VS Code cannot find the executable, use the absolute path printed by `command -v cb-live-office`, followed by `serve`. [VS Code MCP setup](https://code.visualstudio.com/docs/agent-customization/mcp-servers)
+   - **GitHub Copilot CLI:** Run `copilot mcp add cb-live-office -- cb-live-office serve` in a terminal. Skip this if the server already appears in the CLI's `/mcp` dashboard after configuring Copilot Global. [Copilot CLI MCP setup](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers)
+   - **Claude Code:** Run `claude mcp add -s user cb-live-office -- cb-live-office serve`.
 4. Word: restart Word, open a document, then choose **Home › Add-ins › More Add-ins › My Add-ins › Developer Add-ins › CB Live Office**. After that, until Word quits, the **CB Live Office** button on the Home tab opens the pane in other documents. Each document needs its own open pane.
 5. LibreOffice: restart it once, then open documents normally.
 
+To verify Copilot is connected, ask: **“Use `cb-live-office` to call `list_documents`. Do not edit anything.”** Expand the tool call and check that your open document is listed.
+
 `cb-live-office status` shows connected editors, documents and agent sessions. `cb-live-office setup --uninstall` removes everything setup added.
+
+## Update from a checkout (macOS, uv tool)
+
+Save your documents, quit Word and LibreOffice, and disconnect MCP clients using CB Live Office. From the checkout containing the changes you want, run:
+
+```sh
+python3 scripts/update-macos.py
+```
+
+Run this in your normal macOS login session, **without sudo**. It needs `uv`, Node.js and npm. It uses the files already in this checkout, including local changes; it does not fetch or switch branches. It builds the Word pane first, unloads this user's CB Live Office login item if loaded, stops the daemon, reinstalls the `uv tool` from source, and runs setup. Setup refreshes the Word manifest and reinstalls the Writer helper even when the version number hasn't changed. The updater then verifies that the installed CLI and running daemon versions match and that the Word bridge is listening if enabled.
+
+Normal setup prompts are preserved. `--yes` approves them, including certificate trust, extension installation and login-item setup; it does not bypass macOS approvals. No editors, documents, unrelated daemons or other users' processes are closed. With no login item, the restarted daemon uses its normal idle timeout. After verification, reopen your editors and Word task panes and reconnect your MCP clients. If an update fails, correct the reported error and rerun it; restoring a login item is not a package rollback.
 
 ## Commands
 
@@ -88,6 +109,10 @@ Environment: `CB_LIVE_OFFICE_AGENT_LABEL`, `CB_LIVE_OFFICE_MARK_EDITS`, `CB_LIVE
 | Tools return `NO_EDITOR_CONNECTED` for Word | Open the pane in that document. After closing and reopening the pane, the document gets a new id; the agent calls `list_documents` again. |
 | Tools return `NO_EDITOR_CONNECTED` for LibreOffice, or a version mismatch | Rerun `cb-live-office setup`, then restart LibreOffice. |
 | `EDITOR_BUSY` | Close any open dialog in the editor and retry. |
+| `CONFLICT_CHANGED` on a paragraph target | Re-read and identify the intended paragraph before retrying. Do not drop a stale id to force an edit: an identical neighbor may now occupy its index. |
+| `EDIT_OUTCOME_UNKNOWN` (Word) | Word did not confirm an edit. Do not retry it blindly. Let Word finish, then re-read the affected text or comments to see what changed. |
+| `EDIT_APPLIED_RESULT_UNAVAILABLE` (Word) | Word confirmed the edit, but the pane could not return its result. Do not repeat the edit. Re-read the affected text or comments. |
+| `EDIT_PENDING` (Word) | This edit was not run: an earlier edit on the document has not finished. Reads and edits in other documents remain available. If Word never answers, reopen its task pane and re-read before editing. |
 | Port 47830 in use | Stop the other program, or rerun setup with `CB_LIVE_OFFICE_WORD_PORT=<port> cb-live-office setup` (the add-in and login item both use it). |
 | Anything else | `cb-live-office setup --uninstall`, then install again. |
 

@@ -40,7 +40,7 @@ export interface ConnectionDeps {
   reload: () => void;
   setTimeout: (fn: () => void, ms: number) => unknown;
   hello: () => Promise<Hello>;
-  handle: (method: string, params: unknown) => Promise<Reply>;
+  handle: (method: string, params: unknown, deadline?: number) => Promise<Reply>;
   onState: (state: PaneState, detail?: string) => void;
   onSessions?: (seq: unknown, sessions: unknown) => void; // B11 session overview
   log?: (message: string) => void;
@@ -54,6 +54,7 @@ export class PaneConnection {
   private failures = 0;
   private stopped = false;
   private welcomed = false;
+  private editing = false; // Survives a websocket reconnect within the same pane.
 
   constructor(private deps: ConnectionDeps) {}
 
@@ -116,6 +117,7 @@ export class PaneConnection {
     let msg: {
       type?: string; id?: unknown; method?: string; params?: unknown; reason?: string; message?: string;
       seq?: unknown; sessions?: unknown;
+      deadline_ms?: number;
     };
     try {
       msg = JSON.parse(String(raw));
@@ -138,7 +140,20 @@ export class PaneConnection {
         if (this.welcomed) this.deps.onSessions?.(msg.seq, msg.sessions);
         return;
       case "call": {
-        const reply = await this.deps.handle(String(msg.method), msg.params);
+        const edit = msg.deadline_ms !== undefined;
+        if (edit && this.editing) {
+          ws.send(JSON.stringify({ type: "response", id: msg.id, error: {
+            code: "EDIT_PENDING", message: "A previous Word edit is still running. Wait and re-read before editing.",
+          } }));
+          return;
+        }
+        if (edit) this.editing = true;
+        let reply: Reply;
+        try {
+          reply = await this.deps.handle(String(msg.method), msg.params, msg.deadline_ms);
+        } finally {
+          if (edit) this.editing = false;
+        }
         if (ws.readyState === OPEN) ws.send(JSON.stringify({ type: "response", id: msg.id, ...reply }));
         return;
       }

@@ -147,6 +147,8 @@ def setup_word_macos(
         return False
     version = system.word_version(app)
     say("Word", f"{app}" + (f" ({version})" if version else ""))
+    say("Trust model", "Use the Word bridge only where all local users are trusted; "
+        "pairing does not authenticate the OS user.")
 
     renewed = _ensure_certificate(cert_paths, say)
     _ensure_trust(cert_paths, system, ask, say)
@@ -358,6 +360,7 @@ def setup_libreoffice_macos(
     out: TextIO | None = None,
     wait: float = LO_INSTALL_WAIT,
     poll: float = 1.0,
+    refresh: bool = False,
 ) -> bool:
     """Set up LibreOffice on macOS. True when done, False when LibreOffice is not installed.
 
@@ -392,10 +395,13 @@ def setup_libreoffice_macos(
     say("Python", "yes")
 
     installed = system.installed_version()
-    if installed == __version__:
+    if installed == __version__ and not refresh:
         say("extension", f"{__version__} (installed)")
         _lo_next(system, out, changed=False)
         return True
+
+    if refresh and system.running():
+        raise SetupFailed("LibreOffice is running", ["Save your documents, quit LibreOffice and rerun the update."])
 
     try:
         config_dir.mkdir(parents=True, exist_ok=True)
@@ -521,10 +527,11 @@ def launch_agent_plist(executable: str, env: dict[str, str], log: Path) -> bytes
 def _launch_env() -> dict[str, str]:
     """Pin the runtime dir the shims use, and pass on overrides that change what the daemon serves."""
     from .ipc import ENV_RUNTIME_DIR, default_runtime_dir
-    from .word import ENV_WORD_PORT
+    from .word import ENV_WORD, ENV_WORD_PORT
+    from .writer import ENV_WRITER
 
     env = {ENV_RUNTIME_DIR: str(default_runtime_dir())}
-    for name in (certs.ENV_CONFIG_DIR, ENV_WORD_PORT):
+    for name in (certs.ENV_CONFIG_DIR, ENV_WORD_PORT, ENV_WORD, ENV_WRITER):
         if value := os.environ.get(name):
             env[name] = value
     return env

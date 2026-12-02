@@ -6,7 +6,7 @@
 // insert writes nothing.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { commands } from "../../src/cb_live_office_mcp_server/word_addin/commands.mjs";
+import { commands, dispatch } from "../../src/cb_live_office_mcp_server/word_addin/commands.mjs";
 import {
   checkBlocks, listKindOf, paragraphHash, planLists, runsFromOoxml,
 } from "../../src/cb_live_office_mcp_server/word_addin/text.mjs";
@@ -19,7 +19,7 @@ const Office = { context: { document: { url: "", settings: forbiddenSettings } }
 const MARKER = "[Calvin & Hobbes] edited";
 let seq = 0;
 
-function fakeWord(specs, { mode = "TrackAll" } = {}) {
+function fakeWord(specs, { mode = "TrackAll", onSync } = {}) {
   const state = { syncs: 0, writes: [], comments: [], lists: [] };
   const write = (op) => state.writes.push({ op, sync: state.syncs });
   const items = [];
@@ -127,7 +127,7 @@ function fakeWord(specs, { mode = "TrackAll" } = {}) {
     body: { paragraphs: { items, load() {} }, getTrackedChanges: () => ({ items: [], load() {} }) },
     load() {},
   };
-  return { state, items, run: async (fn) => fn({ document: doc, sync: async () => { state.syncs++; } }) };
+  return { state, items, run: async (fn) => fn({ document: doc, sync: async () => { onSync?.(state); state.syncs++; } }) };
 }
 
 const block = (text, { level = 0, list = null, runs = null } = {}) => ({
@@ -186,6 +186,31 @@ test("checkBlocks refuses malformed blocks", () => {
 });
 
 // --- insert_paragraphs -----------------------------------------------------------------
+
+for (const [phase, code] of [
+  ["preflight", "PANE_ERROR"], ["write", "EDIT_OUTCOME_UNKNOWN"], ["readback", "EDIT_APPLIED_RESULT_UNAVAILABLE"],
+]) {
+  test(`insertion reports the right outcome when ${phase} fails`, async () => {
+    const Word = fakeWord(["Anchor"], { onSync({ writes, syncs }) {
+      const current = !writes.length ? "preflight" : writes.at(-1).sync === syncs ? "write" : "readback";
+      if (current === phase) throw new Error(`failed during ${phase}`);
+    } });
+    const { error } = await dispatch({ Word, Office }, "insert_paragraphs", {
+      anchor: { type: "text", text: "Anchor" }, where: "after", blocks: [block("New")], marker: MARKER,
+    });
+    assert.equal(error.code, code);
+    assert.match(error.message, new RegExp(`failed during ${phase}`));
+    if (phase === "readback") assert.deepEqual(Word.items.map((p) => p.text), ["Anchor", "New"]);
+  });
+}
+
+test("an expired insertion queues neither paragraphs nor a marker", async () => {
+  const Word = fakeWord(["Anchor"]);
+  await assert.rejects(commands.insert_paragraphs({ Word, deadline: Date.now() - 1 }, {
+    anchor: { type: "text", text: "Anchor" }, where: "after", blocks: [block("Late")], marker: MARKER,
+  }), { code: "EDITOR_BUSY" });
+  assert.deepEqual(Word.state.writes, []);
+});
 
 test("inserts headings, nested lists and emphasis after a heading in one final sync", async () => {
   const Word = fakeWord([{ text: "Intro", styleBuiltIn: "Heading1", style: "Heading 1" }, "Body text."]);

@@ -90,7 +90,7 @@ from com.sun.star.document import XDocumentEventListener
 from com.sun.star.frame import XTerminateListener
 from com.sun.star.task import XJob
 
-HELPER_VERSION = "0.0.1"  # = cb_live_office_mcp_server.__version__ (tests check)
+HELPER_VERSION = "0.0.2"  # = cb_live_office_mcp_server.__version__ (tests check)
 PROTOCOL_VERSION = 1  # = writer.PROTOCOL_VERSION in the daemon
 IMPLEMENTATION_NAME = "com.chriesibaum.cblo.HelperJob"
 SOCKET_NAME = "lo-helper.sock"
@@ -208,8 +208,8 @@ def paragraph_hash(text):
 def check_rows(rows, target):
     """Check a paragraph/range target against rows of (id, hash); answers per backend.target_outcome.
 
-    = addressing.locate_paragraph / changed_in_range: an id only locates,
-    the hash decides, then index + hash; a range needs every hash.
+    = addressing.check_paragraph / changed_in_range: id (else index) and hash
+    must match; a range needs every hash.
     """
     kind = target.get("type") if isinstance(target, dict) else None
     if kind == "paragraph":
@@ -217,9 +217,7 @@ def check_rows(rows, target):
         if not isinstance(index, int) or isinstance(index, bool) or not isinstance(expect, str):
             raise RpcError(-32602, "bad paragraph target", "BAD_REQUEST")
         if pid is not None:
-            for i, (rid, h) in enumerate(rows):
-                if rid == pid and h == expect:
-                    return {"status": "ok", "start": i, "end": i}
+            index = next((i for i, (rid, _) in enumerate(rows) if rid == pid), -1)
         if 0 <= index < len(rows) and rows[index][1] == expect:
             return {"status": "ok", "start": index, "end": index}
         return {"status": "changed", "current_hash": rows[index][1] if 0 <= index < len(rows) else None}
